@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { archive, snapshot, validatePath, type Files } from "./snapshot.js";
-import { runArchive } from "./local.js";
+import { fixtureImage, runArchive, type FixtureOptions } from "./local.js";
 
 /** Decodes only the regular-file subset emitted by the fixed fixture archiver. */
 function readArchive(data: Buffer): Files {
@@ -80,7 +80,7 @@ function treeId(files: Files) {
 type Change =
   | { path: string; executable: boolean; text: string }
   | { path: string; delete: true };
-type Options = { signal?: AbortSignal; seconds?: number };
+type Options = FixtureOptions;
 export type SealedCandidate = Readonly<{
   base: string;
   tree: string;
@@ -96,7 +96,18 @@ export async function sealCandidate(
   options: Options = {},
 ): Promise<SealedCandidate> {
   const base = await snapshot(cwd, commit);
-  const result = await runArchive(archive(base), command, {
+  return captureChanges(commit, base, base, command, options);
+}
+
+/** Captures a fresh sandbox revision, always diffing against the original pinned base. */
+async function captureChanges(
+  commit: string,
+  base: Files,
+  draft: Files,
+  command: string,
+  options: Options,
+) {
+  const result = await runArchive(archive(draft), command, {
     ...options,
     mode: "capture",
   });
@@ -120,23 +131,31 @@ export async function sealFixtureEdit({
   before,
   after,
   signal,
+  image,
+  previous,
 }: {
+  previous?: SealedCandidate;
   cwd: string;
   commit: string;
   path: string;
   before: string;
   after: string;
   signal: AbortSignal;
+  image?: string;
 }): Promise<SealedCandidate> {
   signal.throwIfAborted();
   validatePath(path);
   validateChangePath(path);
-  const file = (await snapshot(cwd, commit)).get(path);
+  if (previous && previous.base !== commit)
+    throw new Error("Draft base mismatch");
+  const base = await snapshot(cwd, commit);
+  const draft = previous ? await reconstruct(cwd, previous) : base;
+  const file = draft.get(path);
   if (
     !file ||
     !isUtf8(file.contents) ||
     file.contents.includes(0) ||
-    file.contents.length > 8192
+    file.contents.length > 32 * 1024
   )
     throw new Error("Expected a bounded text file at the pinned base");
   const source = file.contents.toString("utf8");
@@ -148,26 +167,27 @@ export async function sealFixtureEdit({
     source.indexOf(before, offset + 1) !== -1
   )
     throw new Error(
-      "Expected exactly one matching replacement in the pinned base",
+      "Expected exactly one matching replacement in the pinned base or current draft",
     );
   const result = Buffer.from(
     source.slice(0, offset) + after + source.slice(offset + before.length),
   );
-  if (result.includes(0) || result.length > 8192)
+  if (result.includes(0) || result.length > 32 * 1024)
     throw new Error("Invalid fixture replacement text");
   const encoded = result.toString("base64");
-  return sealCandidate(
-    cwd,
+  return captureChanges(
     commit,
+    base,
+    draft,
     `printf '%s' '${encoded}' | base64 -d > './${path}'`,
-    { signal },
+    { signal, image },
   );
 }
 
 /** Rejects changes outside source or inside protected paths. */
 function validateChangePath(path: string) {
   if (
-    !path.startsWith("src/") ||
+    !/^(?:src\/|web\/[^/]+\.ts$)/.test(path) ||
     path
       .split("/")
       .some((part) =>
@@ -323,7 +343,13 @@ export async function verifyCandidate(
     if (status === "canceled") break;
   }
   const checksDigest = createHash("sha256")
-    .update(JSON.stringify({ checks, seconds: options.seconds ?? 5 }))
+    .update(
+      JSON.stringify({
+        checks,
+        seconds: options.seconds ?? 5,
+        image: options.image ?? fixtureImage,
+      }),
+    )
     .digest("hex");
   return {
     tree: treeId(files),

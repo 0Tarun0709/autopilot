@@ -14,6 +14,7 @@ import {
   verifyCandidate,
 } from "../../src/sandbox/candidate.js";
 import { runFixture } from "../../src/sandbox/local.js";
+import { prepareFixtureBackend } from "../../src/sandbox/provider.js";
 
 const exec = promisify(execFile);
 const cwd = await mkdtemp(join(tmpdir(), "autopilot-sandbox-"));
@@ -40,6 +41,12 @@ before(async () => {
   git("init", "-q");
   await mkdir(join(cwd, "src"));
   await writeFile(join(cwd, "src", "fixture"), "pinned\n");
+  await mkdir(join(cwd, "web"));
+  await writeFile(
+    join(cwd, "web", "app.ts"),
+    "// padding\n".repeat(900) + 'console.log("old");\n',
+  );
+  await writeFile(join(cwd, ".gitignore"), "ignored\n");
   git("add", ".");
   git("commit", "-qm", "trusted fixture");
   commit = git("rev-parse", "HEAD");
@@ -94,6 +101,39 @@ async function assertRemoved(name: string) {
   }
   assert.fail(`Fixture container survived: ${name}`);
 }
+
+const nodeImage = process.env.SANDBOX_DOCKER_IMAGE;
+test(
+  "seals and independently checks a large web file in pinned offline Node",
+  { skip: !nodeImage },
+  async () => {
+    const backend = await prepareFixtureBackend("docker", undefined, nodeImage);
+    const publicCheck = await backend.runReadOnly({
+      cwd,
+      commit,
+      signal: new AbortController().signal,
+      command: `test ! -w web/app.ts && test ! -e .gitignore && test ! -e /sys/class/net/eth0 && test "$(id -G)" = 65534 && node web/app.ts`,
+    });
+    assert.equal(publicCheck.output, "old\n");
+    assert.equal(publicCheck.code, 0);
+    const candidate = await backend.sealEdit({
+      cwd,
+      commit,
+      path: "web/app.ts",
+      before: 'console.log("old");',
+      after: 'console.log("new");',
+      signal: new AbortController().signal,
+    });
+    const verification = await verifyCandidate(
+      cwd,
+      candidate,
+      [{ name: "output", command: 'test "$(node web/app.ts)" = new' }],
+      { image: backend.image },
+    );
+    assert.equal(verification.passed, true, JSON.stringify(verification));
+    assert.equal(verification.tree, candidate.tree);
+  },
+);
 
 test("uses only the pinned blobs and denies host access", async () => {
   process.env.AUTOPILOT_HOST_SENTINEL = "synthetic";

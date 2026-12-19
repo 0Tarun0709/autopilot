@@ -55,6 +55,8 @@ export async function snapshot(cwd: string, commit: string) {
       );
     if (!match) throw new Error("Unsupported fixture path or mode");
     const [, mode, oid, size, path] = match;
+    // Repository hosting and editor metadata is not needed to run fixtures.
+    if (/^(?:\.github\/|\.pi\/|\.gitignore$)/.test(path)) continue;
     validatePath(path);
     bytes += Number(size);
     if (bytes > 1024 * 1024 || ++count > 64)

@@ -2,14 +2,18 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import type { ReadOnlyFixtureRunner } from "./fixture-runner.js";
 import { archive, snapshot } from "./snapshot.js";
+import type { ReadOnlyFixtureRunner } from "./fixture-runner.js";
 
 export const fixtureImage =
   "busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d";
 const exec = promisify(execFile);
 const maxOutput = 16 * 1024;
-type Options = { signal?: AbortSignal; seconds?: number };
+export type FixtureOptions = {
+  signal?: AbortSignal;
+  seconds?: number;
+  image?: string;
+};
 type Mode = "write" | "review" | "capture";
 
 /** Runs an operator command against a pinned fixture commit. */
@@ -18,7 +22,7 @@ export async function runFixture({
   commit,
   command,
   ...options
-}: Options & {
+}: FixtureOptions & {
   cwd: string;
   commit: string;
   command: string;
@@ -28,26 +32,35 @@ export async function runFixture({
   return runArchive(archive(await snapshot(cwd, commit)), command, options);
 }
 
-/** Runs a pinned fixture with a read-only source tree using Docker. */
-export const runReadOnlyDockerFixture: ReadOnlyFixtureRunner = (input) =>
-  runFixture({ ...input, mode: "review" });
-
 /** Executes a platform-created archive; readers cannot modify the root-owned source tree. */
 export async function runArchive(
   input: Buffer,
   command: string,
-  { signal, seconds = 5, mode = "write" }: Options & { mode?: Mode } = {},
+  {
+    signal,
+    seconds = 5,
+    mode = "write",
+    image = fixtureImage,
+  }: FixtureOptions & { mode?: Mode } = {},
 ) {
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 30)
     throw new Error("Invalid fixture deadline");
+  if (image !== fixtureImage && !/^node@sha256:[0-9a-f]{64}$/.test(image))
+    throw new Error("Expected a digest-pinned fixture image");
   signal?.throwIfAborted();
   const review = mode === "review";
-  const setup = review ? "setuidgid nobody " : "";
+  const node = image !== fixtureImage;
+  const path = node ? "/usr/local/bin:/usr/bin:/bin" : "/bin";
+  // Alpine lacks setuidgid; clear supplementary groups before dropping root.
+  const shell =
+    node && review
+      ? `/usr/local/bin/node -e 'process.setgroups([]);process.setgid(65534);process.setuid(65534);process.execve("/bin/sh",["sh",...process.argv.slice(1)],process.env)' --`
+      : `${review ? "setuidgid nobody " : ""}sh`;
   const task =
     mode === "capture"
       ? 'sh -c "$1" >&2 || exit 42; tar -cf - . || exit 125'
       : 'sh -c "$1" || exit 42';
-  const script = `umask 022; tar -xf - || exit 125; exec ${setup}env -i PATH=/bin HOME=/work sh -c "$1" fixture "$2"`;
+  const script = `umask 022; tar -xf - || exit 125; exec env -i PATH=${path} HOME=/work ${shell} -c "$1" fixture "$2"`;
   const name = `autopilot-fixture-${randomUUID()}`;
   const proc = spawn(
     "docker",
@@ -75,9 +88,9 @@ export async function runArchive(
       "--workdir=/work",
       "--entrypoint=/bin/sh",
       "-i",
-      fixtureImage,
+      image,
       "-c",
-      'exec timeout -k 1 "$1" sh -c "$2" fixture "$3" "$4"',
+      'exec /bin/busybox timeout -k 1 "$1" sh -c "$2" fixture "$3" "$4"',
       "fixture",
       String(seconds),
       script,
