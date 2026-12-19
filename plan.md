@@ -21,7 +21,7 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
-| Next change | Select the approved sandbox at engineering-worker startup, then bind scoped implementation tools and exercise both roles on a non-coupon fixture. Keep publication disabled. |
+| Next change | Bind scoped implementation tools and exercise both roles on a non-coupon fixture. Reuse the verified sandbox preflight at engineering-worker startup and pin backend identity on durable attempts. Keep publication disabled. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
 | Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
 | Last verified | 2026-12-19: the local Pi model investigated the coupon fixture, produced a sealed candidate in a separate session, and passed a clean Docker check. |
@@ -58,6 +58,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M4 role boundary slice · `pnpm lint`, `pnpm test` and the opt-in Pi/Docker fixture test passed · general investigator and implementer guidance is separate from coupon instructions. A fake provider observed the exact supplied tool roster and one copy of pinned guidance without ambient repository or profile resources. The session rejects write tools for investigators and mismatched guidance before inference. The coupon investigation and sealed implementation regression still passed with local Ollama. The general role tools are not yet bound to a real workspace or durable task; the updated M4 gates remain open.
 
 - M4 investigator tools slice · `pnpm lint`, `pnpm test`, `pnpm test:sandbox` and `pnpm format:check` passed. Real Docker tests read the pinned locale fixture rather than its dirty checkout, resolved only approved reproduction IDs, denied writes, redacted designated values, and enforced output, attempt and cancellation limits. The Pi role roster is tested separately with a fake provider. The investigator receives its read-only runner from the caller; an offline double verifies no fallback on backend failure, and the Docker adapter exercises the same contract. Worker startup selection, implementation tools, durable evidence persistence, and the historical run remain open.
+
+- M4 sandbox startup slice · `pnpm sandbox:preflight` read `SANDBOX_PROVIDER` from `.env` and passed against the pinned Docker image; an unsupported provider failed without fallback. `pnpm test` and `pnpm test:sandbox` passed, including offline rejection of missing configuration, missing capabilities and failed preflight, and real investigator operations through the selected adapter. The durable worker, restart pinning and original-backend cleanup checks remain open.
 
 ## 2. Architecture and design decisions
 

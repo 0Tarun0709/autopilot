@@ -122,6 +122,12 @@ docker pull busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10
 pnpm test:sandbox
 ```
 
+Set `SANDBOX_PROVIDER=docker` in `.env` (see `.env.example`), then run
+`pnpm build && pnpm sandbox:preflight`. The preflight checks the pinned image
+and read-only workspace before any engineering dispatch is wired. A missing
+or unsupported provider fails without fallback. The webhook worker does not
+use this setting.
+
 The runner accepts only trusted fixtures. It streams regular files from a
 pinned Git commit into a private tmpfs, without mounting the host checkout or
 passing through credentials. The tests exercise Docker limits, cancellation,
