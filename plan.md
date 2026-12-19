@@ -121,6 +121,15 @@ entrypoints ───► workflow handlers ───► domain + policy
 
 **Not in the first product:** arbitrary public workloads, dashboards, embeddings, autonomous task graphs, distributed editing, long-lived agent memory, microservices, Kubernetes or a custom workflow framework. Revisit only with a concrete failure or measured need. Never make auto-merge a side effect of scaling up.
 
+### GitHub as the primary interface
+
+Keep Autopilot’s workflow, Pi sessions and independent gates. Present one GitHub App identity across issues, PRs and checks. Run it outside GitHub Actions. Keep Fastify and Octokit; consult [Probot](https://github.com/probot/probot) for event handling rather than adding a second ingress. An optional Action may submit requests through the same authorization and deduplication path, never run a separate repair loop.
+
+- **Issues:** follow [Dependabot](https://github.com/dependabot/dependabot-core)’s explicit command style. Route eligible openings, approved labels and `@autopilot fix` to the same run. Update one comment with progress, missing information, evidence and the draft link. No standalone dashboard for the MVP.
+- **Pull requests:** keep the draft summary short. Borrow CodeRabbit’s inline feedback pattern for actionable findings on the current diff. Only explicit, authorized requests can start repairs. A review comment or failed CI check alone is not permission to edit.
+- **Writes:** follow [GitHub Agentic Workflows’ safe outputs](https://github.com/github/gh-aw) pattern. Agents propose structured results; trusted application code validates the target, current permissions and allowed operation before writing comments, labels, checks or drafts. Keep GitHub tokens out of model sessions. Ignore bot-generated triggers and reconcile uncertain writes before retrying.
+- **Later:** if maintainers struggle to track concurrent work, evaluate a [Renovate-style dashboard issue](https://docs.renovatebot.com/key-concepts/dashboard/) before building a web UI. Start read-only. Repository configuration may narrow operator policy, never expand permissions or budgets.
+
 ### 2.4 Runtime architecture — what runs where
 
 ```text
