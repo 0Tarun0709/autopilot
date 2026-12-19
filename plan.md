@@ -203,6 +203,16 @@ Start with four application-owned procedures in `skills/<name>/SKILL.md`. Keep t
 
 Use separate sessions when moving from read-only investigation to writable implementation unless the capability change is independently enforced. Keep the verifier outside Pi. Do not add a skill for deterministic checks, eligibility or publication.
 
+#### Reuse Ponytail inside the existing roles (M4–M5)
+
+Use [Ponytail](https://github.com/DietrichGebert/ponytail) as engineering guidance, not another agent or review pass. Keep the four stage procedures thin: they supply issue context, task boundaries and required evidence. Reuse the relevant upstream guidance instead of writing a second general coding or review checklist.
+
+- **M4 — implementation and repair:** use `ponytail` to trace callers, reuse existing code, choose the smallest complete fix and add a focused regression check. Never trade away required behavior, validation or safety to reduce line count.
+- **M5 — independent review:** use `ponytail-review` to inspect connected code and tests, not just the diff. Map evidenced correctness, safety or expected-load failures to blockers. Treat simplification and speculative refactors as advisory. Autopilot’s structured result schema overrides conversational output instructions.
+- **Maintenance only:** reserve `ponytail-audit` for explicitly requested repository-wide audits. Never expand a single issue into unrelated cleanup.
+
+Before shipping, review and pin an upstream revision, bundle only the approved Markdown with its MIT copyright and license notice, and record its digest alongside the stage skill. Never depend on a developer’s global Pi installation or fetch skills at runtime. Test that the intended role receives its guidance exactly once and still produces valid evidence with an empty user configuration.
+
 #### Subagents and review depth
 
 M5 defaults to **one independent reviewer plus one deterministic verifier per sealed candidate**. Do not run review after every agent turn. Suggestions and style preferences are advisory. Identify duplicate findings by location and underlying problem, preserve supporting evidence, and escalate contradictory blockers rather than voting them away. A repair invalidates both gates.
