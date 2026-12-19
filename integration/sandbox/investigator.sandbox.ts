@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { investigatorTools } from "../../src/engines/pi/investigator-tools.js";
-import { runReadOnlyDockerFixture } from "../../src/sandbox/local.js";
+import { prepareFixtureBackend } from "../../src/sandbox/provider.js";
 
 test("investigation reads the pinned locale fixture and records only bounded observations", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "autopilot-locale-"));
@@ -41,7 +41,7 @@ test("investigation reads the pinned locale fixture and records only bounded obs
       tools: [read, reproduce],
       observations,
     } = investigatorTools({
-      runReadOnly: runReadOnlyDockerFixture,
+      runReadOnly: (await prepareFixtureBackend("docker")).runReadOnly,
       cwd,
       commit,
       signal: controller.signal,
