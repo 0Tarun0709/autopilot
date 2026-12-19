@@ -126,7 +126,11 @@ Set `SANDBOX_PROVIDER=docker` in `.env` (see `.env.example`), then run
 `pnpm build && pnpm sandbox:preflight`. The preflight checks the pinned image
 and read-only workspace before any engineering dispatch is wired. A missing
 or unsupported provider fails without fallback. The webhook worker does not
-use this setting.
+use this setting. For trusted JavaScript fixtures, cache an operator-approved
+Node 24 Alpine image and set `SANDBOX_DOCKER_IMAGE=node@sha256:...` to its
+exact digest. Re-run preflight and use that same digest for dispatch and
+verification. `pnpm test:sandbox` adds the Node regression when that variable
+is exported. Unset it to keep the BusyBox default.
 
 The runner accepts only trusted fixtures. It streams regular files from a
 pinned Git commit into a private tmpfs, without mounting the host checkout or
@@ -174,5 +178,21 @@ AUTOPILOT_TEST_LOCAL_PI=1 node --env-file=.env --test dist/test/engines/pi/local
 ```
 
 This probe can read one pinned synthetic file in Docker; it cannot edit code
-or publish. The OpenAI and Anthropic settings are reserved for future hosted
-support. Credentials alone do not authorize paid calls or provider fallback.
+or publish. The OpenAI and Anthropic API key settings remain unused.
+
+### Optional Pi Codex sign-in for engineering fixtures
+
+Sign in through Pi (`/login openai-codex`). For an authorized fixture run, set
+`AUTOPILOT_ENGINEERING_MODEL_SOURCE=pi-codex` and `AUTOPILOT_CODEX_MODEL` to
+an exact model ID. `AUTOPILOT_PI_AUTH_PATH` can point to Pi's private auth file
+when it lives outside Pi's default agent directory. Do not copy tokens into
+`.env`. Pi's SDK manages OAuth refresh in that file; it does not load your Pi
+settings, skills or extensions into the run.
+
+Only set `AUTOPILOT_CODEX_INCLUDED_USAGE_ONLY=1` after confirming the account
+cannot spend paid credits or auto-reload. Autopilot cannot verify those account
+settings. New engineering runs count requests without a default request or tool
+quota. An explicitly supplied request cap is still enforced. Workers renew live
+leases until cancellation or the frozen 30-minute run deadline. Sandbox resource
+limits and provider-side limits still apply. The run uses the pinned model over HTTPS with no
+retries, API-key fallback or publication. Default tests stay offline.
