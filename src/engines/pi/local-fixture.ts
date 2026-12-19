@@ -1,24 +1,18 @@
 /** Uses fresh loopback Pi sessions to investigate and propose fixes for trusted fixtures. */
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import {
-  createAgentSession,
-  createExtensionRuntime,
-  ModelRuntime,
-  SessionManager,
-  SettingsManager,
-  type ResourceLoader,
-} from "@earendil-works/pi-coding-agent";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { z } from "zod";
 import { sealCandidate } from "../../sandbox/candidate.js";
 import { runFixture } from "../../sandbox/local.js";
+import { roleGuidance } from "./role-guidance.js";
+import { createIsolatedSession } from "./role-session.js";
 
 const totals = z.strictObject({
   expected: z.number().int().nonnegative(),
@@ -47,6 +41,7 @@ export async function probeLocalPi({
   investigate = false,
   implementation,
   maxRequests = 3,
+  expectedGuidanceDigest,
   signal,
 }: {
   cwd: string;
@@ -58,6 +53,7 @@ export async function probeLocalPi({
   investigate?: boolean;
   implementation?: z.input<typeof evidenceRecord>;
   maxRequests?: number;
+  expectedGuidanceDigest?: string;
   signal?: AbortSignal;
 }) {
   if (
@@ -82,20 +78,15 @@ export async function probeLocalPi({
     throw new Error(
       "Expected investigation evidence for the pinned implementation base",
     );
-  const skill = evidence
-    ? "implement-fix"
-    : investigate
-      ? "investigate-issue"
+  const bundled =
+    evidence || investigate
+      ? await roleGuidance(
+          evidence ? "implement" : "investigate",
+          "coupon",
+          expectedGuidanceDigest,
+        )
       : undefined;
-  const guidance = skill
-    ? await readFile(
-        new URL(`../../../../skills/${skill}/SKILL.md`, import.meta.url),
-        "utf8",
-      )
-    : undefined;
-  const guidanceDigest = guidance
-    ? createHash("sha256").update(guidance).digest("hex")
-    : undefined;
+  const guidanceDigest = bundled?.digest;
   const scratch = await mkdtemp(join(tmpdir(), "autopilot-pi-"));
   let requests = 0;
   let failure: "quota_exhausted" | "local_unavailable" | undefined;
@@ -196,40 +187,15 @@ export async function probeLocalPi({
     });
     const model = modelRuntime.getModel(`local-fixture-${providerId}`, modelId);
     if (!model) throw new Error("Local model configuration failed");
-    const resourceLoader: ResourceLoader = {
-      getExtensions: () => ({
-        extensions: [],
-        errors: [],
-        runtime: createExtensionRuntime(),
-      }),
-      getSkills: () => ({ skills: [], diagnostics: [] }),
-      getPrompts: () => ({ prompts: [], diagnostics: [] }),
-      getThemes: () => ({ themes: [], diagnostics: [] }),
-      getAgentsFiles: () => ({ agentsFiles: [] }),
-      getSystemPrompt: () =>
-        guidance ??
-        "Call read_fixture exactly once, then finish. No other tools are available.",
-      getSystemPromptSource: () => undefined,
-      getAppendSystemPrompt: () => [],
-      getAppendSystemPromptSources: () => [],
-      extendResources: () => {},
-      reload: async () => {},
-    };
-    const { session } = await createAgentSession({
+    const session = await createIsolatedSession({
       cwd: scratch,
       agentDir: scratch,
       modelRuntime,
       model,
-      scopedModels: [{ model, thinkingLevel: "off" }],
-      thinkingLevel: "off",
-      sessionManager: SessionManager.inMemory(scratch),
-      settingsManager: SettingsManager.inMemory({
-        compaction: { enabled: false },
-        retry: { enabled: false },
-      }),
-      resourceLoader,
-      noTools: "builtin",
-      customTools: [
+      guidance:
+        bundled?.text ??
+        "Call read_fixture exactly once, then finish. No other tools are available.",
+      tools: [
         {
           name: "read_fixture",
           label: "Read fixture",
@@ -258,8 +224,6 @@ export async function probeLocalPi({
     stop.addEventListener("abort", abort, { once: true });
     try {
       stop.throwIfAborted();
-      if (session.getActiveToolNames().join() !== "read_fixture")
-        throw new Error("Unexpected Pi tool configuration");
       await session.prompt(
         evidence
           ? `Read the coupon source and propose a one-line fix. Investigation data: ${JSON.stringify(evidence.investigation)}`
