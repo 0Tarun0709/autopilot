@@ -4,7 +4,8 @@ Autopilot will turn eligible issues into verified draft pull requests for human
 review. M0 provides the local development setup, first policy check, and
 database and queue foundation. M1 takes signed GitHub deliveries through
 eligibility to a pending run and one issue acknowledgment. It does not
-execute repository code or publish PRs. See [plan.md](plan.md) for progress.
+execute repository code or publish PRs. M2 adds a separate offline coupon
+workflow. See [plan.md](plan.md) for progress.
 
 ## Local setup
 
@@ -102,3 +103,12 @@ The worker recovers the acknowledgment by checking the bot author and stable
 marker, then uses the same comment ID for edits. If creation was attempted but
 no matching comment can be found, it stops rather than risks a duplicate.
 Check the issue and persisted intent before manually reconciling.
+
+## Offline workflow
+
+Run `pnpm test:e2e` with the pinned PostgreSQL image cached. It starts a
+disposable database, explicitly opts synthetic runs into the coupon workflow,
+and kills and restarts a separate fixture worker. The recording publisher
+writes only to the local `recorded_drafts` table. No model, repository code,
+GitHub credentials, or GitHub writes are involved. The webhook worker cannot
+dispatch these tasks.

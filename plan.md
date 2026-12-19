@@ -1,6 +1,6 @@
 # Autopilot — implementation plan and project record
 
-**Status: M2 in progress.** Frozen run inputs and triage lease fencing are verified locally; the worker does not dispatch M2 tasks yet. Signed webhook intake, pending-run eligibility, revocation, and acknowledgment recovery are verified locally with PostgreSQL and a fake GitHub adapter. No coding execution or PR publishing is wired. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
+**Status: M2 complete locally; next is M3.** The offline coupon workflow and restart recovery are verified against PostgreSQL. The GitHub worker does not dispatch fixture tasks. Signed webhook intake, pending-run eligibility, revocation, and acknowledgment recovery are verified locally with PostgreSQL and a fake GitHub adapter. No coding execution or PR publishing is wired. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
 
 ## 1. Start here on every task
 
@@ -20,11 +20,11 @@ Build a standalone service that notices eligible issues, investigates them and o
 
 | Field | Current value |
 |---|---|
-| Current milestone | M2 — complete offline workflow before real agents |
-| Next change | Persist bounded artifacts, immutable candidates and typed terminal reasons; wire expiry and recovery into the offline worker. |
-| Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline). |
-| Blockers | None for offline M2 work. Live integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, and 14 PostgreSQL integration tests passed. |
+| Current milestone | M3 — real local execution boundary (not started) |
+| Next change | Materialize a pinned, credential-free source snapshot in a disposable Docker environment for trusted fixtures. |
+| Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow. |
+| Blockers | None known for local M3 work. Live integration requires an authorized test installation later. |
+| Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, 14 PostgreSQL integration tests and 3 offline end-to-end tests passed. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
@@ -36,6 +36,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M1 · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · signed synthetic replays against PostgreSQL and a fake GitHub adapter verified one pending run and one comment, lost-response recovery, no blind recreate, current eligibility, bot/PR exclusion, and closure or revocation fencing · live GitHub App interoperability and executing pending runs remain unverified.
 
 - M2 snapshot and lease slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · a pending run cannot claim triage before snapshot sealing; concurrent claims, heartbeat expiry, token rotation, retry limits, duplicate completions, deadline, closure and revocation were exercised in PostgreSQL · no worker dispatch, artifact storage or terminal-state reconciliation yet.
+
+- M2 · 2026-12-19 · `pnpm test:e2e` · only coupon candidate 3 reached the local recording publisher, once; killing and restarting the fixture worker preserved committed outputs. Concurrent gate completions, wrong-tree and duplicate results, expired leases, cancellation and budget exhaustion were exercised in PostgreSQL · the offline worker polls durable task rows committed with each transition; no real repository execution, model calls or remote publication were tested.
 
 ## 2. Architecture and design decisions
 
@@ -156,6 +158,21 @@ Pinned base + issue + policy
 
 The implementer is the only writer of a proposed change. The reviewer inspects a read-only materialization; the verifier can write build outputs only in its own disposable copy. Neither gate edits the sealed artifact. The publisher materializes the approved tree, never a worker’s dirty checkout. Parallelism starts with independent checks, not competing edits.
 
+#### Reuse before building — implementation order
+
+First check the existing application and pinned SDK for the capability. Prefer configuration or a small adapter over a new framework. Before adding a package or custom subsystem, record the missing behavior, the smallest alternative tried and the test that demonstrates the gap. Do not introduce a second scheduler, prompt registry or agent runtime.
+
+| Need | Use first | What Autopilot still owns |
+|---|---|---|
+| Task delivery, recovery and evidence | Existing `src/db/` queue, leases and transaction patterns; M2 coupon fixture as an executable contract | Candidate identity, durable transitions, budgets and gates. Keep synthetic results and fixture-only sealing out of production. |
+| Repository snapshots and verification | Git and the repository’s existing build, lint and test commands inside M3 isolation | Pin the trusted recipe, validate the actual diff, capture bounded evidence. Inspect the prototype’s patch isolation and Docker tests before writing equivalents. |
+| Model calls, context and tool loop | Pi SDK sessions, provider support, context management and compaction | Session inputs, role boundaries, deadlines and validated outputs. No separate LLM client for Pi-backed runs. |
+| File operations and search | Pi built-in tools where their operations can be confined to the task sandbox | Supply sandbox-backed operations or scoped replacements when necessary. Never fall back to host paths or host shell. |
+| Engineering procedures | Trusted `SKILL.md` files plus short stage instructions; use Pi templates only for repeated prompt text | Select required guidance explicitly, version it with the run and validate outcomes independently. |
+| Progress and usage | SDK event subscriptions and final session usage | Redact, deduplicate and persist summaries. Model turn completion is not task approval. |
+| Structured output | Existing task schemas and validated SDK responses | If malformed responses are a measured problem, add narrow typed submission tools such as `submit_review`. Tool calls propose evidence; they never change workflow state directly. |
+| Additional runtime behavior | SDK configuration and custom tools first, then a small trusted extension only for missing hooks | Review and pin executable code. No interactive prompts, repository discovery or hidden child processes in unattended runs. |
+
 #### Pi SDK integration — `src/engines/pi/` (M4–M5)
 
 ```text
@@ -173,6 +190,25 @@ Autopilot decides **when** to start an agent, selects the role, model, tool perm
 
 **Harness and model are separate choices.** Ship Pi first. Select a compatible model at configuration time before the first live run; do not hard-code a vendor in workflow logic. In the ultimate version, support three native harnesses: Pi SDK, Anthropic Claude Agent SDK and OpenAI Codex SDK. Claude or OpenAI models used through Pi alone do not count as native SDK support. Keep each SDK behind its own adapter and select the harness and compatible model per role. Reject unsupported combinations before starting paid work; never silently switch providers.
 
+#### Trusted skills and session roles
+
+Start with four application-owned procedures in `skills/<name>/SKILL.md`. Keep them plain instructions usable by future harnesses, not scripts or a parallel policy language. Use the Pi resource loader with an explicit allowlist and isolated configuration. Mandatory instructions must reach the session even if the model never invokes a skill. Keep optional reference material on demand. Record skill content digests with the effective run configuration.
+
+| Skill | Session and expected evidence |
+|---|---|
+| `investigate-issue` | Read-only source inspection and controlled reproduction. Report expected vs actual behavior, relevant callers, evidence and uncertainties. |
+| `implement-fix` | Single writer in the candidate workspace. Make a focused correction and regression test; report limitations. |
+| `review-candidate` | Fresh read-only session. Inspect correctness, callers, test quality, weakened checks, separation of concerns, leaky abstractions and unnecessary complexity. Require concrete evidence for blockers. |
+| `repair-candidate` | Writer starts from the prior candidate and bounded feedback. Address demonstrated failures, avoid unrelated rewrites and explain unresolved blockers. |
+
+Use separate sessions when moving from read-only investigation to writable implementation unless the capability change is independently enforced. Keep the verifier outside Pi. Do not add a skill for deterministic checks, eligibility or publication.
+
+#### Subagents and review depth
+
+M5 defaults to **one independent reviewer plus one deterministic verifier per sealed candidate**. Do not run review after every agent turn. Suggestions and style preferences are advisory. Identify duplicate findings by location and underlying problem, preserve supporting evidence, and escalate contradictory blockers rather than voting them away. A repair invalidates both gates.
+
+At M8, compare the default against parallel read-only reviewers for correctness, tests and architecture, and separately evaluate parallel investigation. Use the same frozen inputs and total budget. The workflow authorizes each child, limits fan-out, tracks usage and cancellation, and accepts only matching evidence. No recursive delegation, detached jobs or shared writable checkout. If a required child fails, the result is incomplete. Prefer fresh SDK sessions under the existing scheduler unless an evaluated package meets those constraints with less code.
+
 ### 2.7 Evolution — what changes at scale
 
 - **M0–M6:** one codebase, fixed stages, one general worker pool, one Git host. A second worker must be able to finish work started by the first.
@@ -185,14 +221,14 @@ Create modules only when they have real callers. The following are ownership bou
 
 | Location | Owns | Must not own |
 |---|---|---|
-| `src/entrypoints/` | API/worker startup, dependency wiring, graceful shutdown | Business decisions |
+| `src/bin/`, `src/api.ts`, `src/worker.ts` | API/worker startup, dependency wiring, graceful shutdown | Business decisions |
 | `src/domain/`, `src/policy/` | Plain types, eligibility, limits, candidate and publication rules | SDK objects, SQL, network calls |
 | `src/workflow/` | Stage handlers, transitions, joins, retry decisions, bounded feedback | GitHub payloads, provider sessions, sandbox internals |
 | `src/integrations/github/` | Authentication, webhook translation, current permissions, remote API calls | Coding logic or approval decisions |
 | `src/engines/` | Investigation, implementation and review adapters; prompts and schema conversion | Publishing, credentials for repository writes, queue scheduling |
 | `src/sandbox/` | Snapshot materialization, isolation, limits, environment cleanup | Deciding whether an issue deserves work |
 | `src/publishing/` | Revalidation, publication intent and remote reconciliation | Running repository code |
-| `src/infrastructure/`, `migrations/` | Transactions, queue, artifact storage, logging and versioned schema | Engineering policy |
+| `src/db/`, `migrations/` | Transactions, queue, artifact storage, logging and versioned schema | Engineering policy |
 | `test/` | Fixtures, unit, integration, end-to-end and opt-in evaluation suites | Requiring live credentials for normal checks |
 
 Normalize data at boundaries. Keep contracts narrow: a coding operation returns a proposed change and evidence, a reviewer returns findings, and a sandbox exposes bounded operations. Pass cancellation and deadlines explicitly. Do not return provider sessions or raw database rows to the workflow. Prefer functions over generic service classes. Borrow ideas from the earlier prototype only after testing them against these boundaries.
@@ -288,9 +324,9 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M2 — Complete offline workflow before real agents
 
-- [ ] Persist frozen runs, task leases, structured artifacts, immutable candidates and typed terminal reasons. Add deadlines, cancellation, heartbeat recovery and stale-completion fencing.
-- [ ] Implement the transition table with a deterministic fixture engine, fake review/verification and a recording publisher that cannot write remotely. Add budget and concurrency controls.
-- [ ] Build the coupon fixture: candidate 1 passes tests but fails review; candidate 2 passes review but fails tests; candidate 3 passes both. Add exhaustion and duplicate-completion variants.
+- [x] Persist frozen runs, task leases, structured artifacts, immutable candidates and typed terminal reasons. Add deadlines, cancellation, heartbeat recovery and stale-completion fencing.
+- [x] Implement the transition table with a deterministic fixture engine, fake review/verification and a recording publisher that cannot write remotely. Add budget and concurrency controls.
+- [x] Build the coupon fixture: candidate 1 passes tests but fails review; candidate 2 passes review but fails tests; candidate 3 passes both. Add exhaustion and duplicate-completion variants.
 
 **Exit:** `pnpm test:e2e` proves only candidate 3 reaches the recording publisher, once. Kill and restart the worker between stages; completed outputs survive. Race both gates, expire a lease and cancel mid-task. No late or mismatched result advances the run.
 
@@ -305,12 +341,15 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 ### M4 — Real investigation and coding, publication disabled
 
 - [ ] Pin a compatible `@earendil-works/pi-coding-agent` release and implement the Pi SDK adapter described in §2.6 behind the same application contract as the fixture engine. Test resource isolation, tool scope, cancellation, session cleanup and usage reporting before enabling paid calls.
+- [ ] Reuse Pi sessions, built-in tools where isolated, event subscriptions and resource loading. Supply `investigate-issue` and `implement-fix`. With a fake provider, prove that repository and user-global extensions, skills and settings cannot leak into a run, and tools cannot access the worker host. Check redaction and cancellation without a paid call.
 - [ ] Implement scoped model access, budget reservation/reconciliation, investigation evidence, focused tests, patch extraction and cancellation. No external publication credentials.
 - [ ] Run an authorized historical bug against its pre-fix snapshot. Exclude the human patch, future history and hidden acceptance checks from model context.
 
 **Exit:** an opt-in live run produces a reconstructable candidate, an evidence report and measured usage. Independently exercise expected behavior. Demonstrate that a depleted budget prevents another paid invocation. Keep live writes off.
 
 ### M5 — Independent review and bounded repair
+
+- [ ] Supply `review-candidate` and `repair-candidate` through the same trusted loader as M4. Test that advisory-only findings do not trigger repairs, while evidenced blockers do. Reuse the M2 failure scenarios rather than creating another review loop.
 
 - [ ] Add a fresh read-only Pi reviewer session, prove it cannot access implementation history or edit the candidate, validate its structured report, derive blockers in code and run alongside the real verifier. Do not hand the reviewer the proposed rationale as ground truth.
 - [ ] Connect repair to the previous candidate and bounded feedback. Test malformed output, missing evidence, repeated patches, baseline failures, mixed candidates and three-attempt exhaustion.
@@ -339,6 +378,7 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 - [ ] Grow the historical fixture set toward 20–30 representative bugs. Keep hidden tests and human fixes separate. Record base, model/version, settings, policy, checks, cost, latency and outcome for each run.
 - [ ] Compare coding alone, verification, investigation, independent review and bounded repair offline under comparable budgets. Never bypass production gates for an experiment. Inspect false successes manually.
+- [ ] Benchmark the §2.6 subagent variants against one reviewer. Track additional true defects caught, false blockers, accepted fixes, latency and total spend. Assess existing packages for headless SDK compatibility, sandbox enforcement, cancellation, recovery and maintenance cost. Record adopt/adapt/skip decisions; keep the simpler default without demonstrated benefit.
 - [ ] Before expanding access, agree on quality, spend and reliability thresholds with maintainers. Record actual results, rejected PR reasons, regressions and a go/no-go decision. Small samples guide investigation, not broad claims.
 
 **Exit:** reproducible report shows correctness, cost and failure modes against a baseline. No unresolved isolation, wrong-tree publication or duplicate-write failures. A failed rollout gate narrows scope; it does not justify weakening verification.
@@ -387,6 +427,16 @@ The remaining items are conditional delivery tracks, not prerequisites for v1.0.
 **Open decisions and deadlines:** select the first model and cost ceiling before M4; pilot App, repository and CI policy before M6; hosting, production isolation, data region, retention and incident owner before unattended use in M7; rollout thresholds before M8 measurements. Avoid buying infrastructure to settle an architectural question that a local fixture can answer.
 
 ## 7. Reference notes
+
+### Pi reuse checklist
+
+Read the pinned release’s docs before implementation. The links below are discovery references, not authorization to install packages or execute third-party extensions.
+
+- [Pi SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md), [skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) and [extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md): first choice for M4–M5. Inspect the earlier `pi-autofix/src/cli.ts` session setup if available; do not import sibling code at runtime.
+- [Official subagent example](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/examples/extensions/subagent) and [pi-subagents](https://github.com/nicobailon/pi-subagents): study isolated roles, scoped tools and parallel coordination. Evaluate in isolation before adopting; do not replace durable scheduling with session-local delegation.
+- [pi-auto-review](https://github.com/jayjnu/pi-auto-review): reuse the specialist review perspectives, not its automatic turn trigger. [pi-review-loop](https://github.com/nicobailon/pi-review-loop): self-review reference only, not independent evidence. [Earendil’s review UI](https://github.com/earendil-works/pi-review-loop): optional human review reference, not a headless dependency.
+
+### Background
 
 This plan distills the original `pi-autofix/plan.md` discussion. That transcript is background only. The prototype’s useful precedents are independent review, bounded failure excerpts, isolated patch validation and a real Docker smoke check. Its shell orchestration, Actions artifacts and environment-only job state are not requirements.
 
