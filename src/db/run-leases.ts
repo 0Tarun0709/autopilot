@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { inTransaction } from "./run-queue.js";
 
-type RunKey = { workspaceId: string; runId: string };
+export type RunKey = { workspaceId: string; runId: string };
 const snapshot = z.strictObject({
   issueRevision: z.string().min(1).max(128),
   baseSha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -20,7 +20,7 @@ const dispositions = z.enum([
 ]);
 
 /** Locks enabled scope before the issue work row, in the same order as revocation. */
-async function lockPending(client: PoolClient, key: RunKey) {
+export async function lockPending(client: PoolClient, key: RunKey) {
   const scope = await client.query(
     `SELECT 1 FROM github_issue_work w
        JOIN github_installations i ON i.id = w.installation_id
@@ -78,7 +78,7 @@ export async function claimTriage(pool: Pool, key: RunKey) {
       `UPDATE run_tasks t SET execution = execution + 1, lease_token = $2,
          lease_until = least(s.deadline, statement_timestamp() + interval '30 seconds')
        FROM run_snapshots s WHERE t.run_id = $1 AND t.stage = 'triage' AND s.run_id = t.run_id
-         AND s.deadline > statement_timestamp() AND t.disposition IS NULL AND t.execution < 3
+         AND s.offline_budget IS NULL AND s.deadline > statement_timestamp() AND t.disposition IS NULL AND t.execution < 3
          AND (t.lease_until IS NULL OR t.lease_until <= statement_timestamp())
        RETURNING t.execution`,
       [key.runId, token],
@@ -101,7 +101,7 @@ async function updateLease(
          lease_token = CASE WHEN $3::text IS NULL THEN t.lease_token END,
          lease_until = CASE WHEN $3::text IS NULL THEN least(s.deadline, statement_timestamp() + interval '30 seconds') END
        FROM run_snapshots s WHERE t.run_id = $1 AND t.stage = 'triage' AND s.run_id = t.run_id
-         AND s.deadline > statement_timestamp() AND t.lease_token = $2 AND t.lease_until > statement_timestamp()`,
+         AND s.offline_budget IS NULL AND s.deadline > statement_timestamp() AND t.lease_token = $2 AND t.lease_until > statement_timestamp()`,
       [key.runId, token, disposition],
     );
     return result.rowCount === 1;

@@ -38,4 +38,4 @@ if [ -n "$tables" ]; then
   exit 1
 fi
 pnpm db:migrate
-node --test "dist/integration/**/*.integration.js"
+node --test "${1:-dist/integration/**/*.integration.js}"
