@@ -1,7 +1,8 @@
 /** Exercises a pinned Pi session using only loopback inference and a read-only fixture tool. */
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -15,9 +16,16 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { z } from "zod";
 import { runFixture } from "../../sandbox/local.js";
 
-/** Runs the fixture probe without discovering project or user resources. */
+const totals = z.strictObject({
+  expected: z.number().int().nonnegative(),
+  actual: z.number().int().nonnegative(),
+});
+const report = totals.extend({ summary: z.string().trim().min(1).max(160) });
+
+/** Runs a read-only fixture session without discovering project or user resources. */
 export async function probeLocalPi({
   cwd,
   commit,
@@ -25,6 +33,7 @@ export async function probeLocalPi({
   modelId,
   providerId,
   upstreamApiKey,
+  investigate = false,
   maxRequests = 3,
   signal,
 }: {
@@ -34,6 +43,7 @@ export async function probeLocalPi({
   modelId: string;
   providerId: string;
   upstreamApiKey?: string;
+  investigate?: boolean;
   maxRequests?: number;
   signal?: AbortSignal;
 }) {
@@ -52,11 +62,21 @@ export async function probeLocalPi({
   const deadline = AbortSignal.timeout(90_000);
   const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
   stop.throwIfAborted();
+  const guidance = investigate
+    ? await readFile(
+        new URL(
+          "../../../../skills/investigate-issue/SKILL.md",
+          import.meta.url,
+        ),
+        "utf8",
+      )
+    : undefined;
   const scratch = await mkdtemp(join(tmpdir(), "autopilot-pi-"));
   let requests = 0;
   let failure: "quota_exhausted" | "local_unavailable" | undefined;
   let observed: string | undefined;
   let calls = 0;
+  let investigation: z.infer<typeof report> | undefined;
   const sessionKey = randomUUID();
   const upstream = `http://127.0.0.1:${port}/v1/chat/completions`;
   const proxy = createServer(async (req, res) => {
@@ -159,6 +179,7 @@ export async function probeLocalPi({
       getThemes: () => ({ themes: [], diagnostics: [] }),
       getAgentsFiles: () => ({ agentsFiles: [] }),
       getSystemPrompt: () =>
+        guidance ??
         "Call read_fixture exactly once, then finish. No other tools are available.",
       getSystemPromptSource: () => undefined,
       getAppendSystemPrompt: () => [],
@@ -212,21 +233,55 @@ export async function probeLocalPi({
       if (session.getActiveToolNames().join() !== "read_fixture")
         throw new Error("Unexpected Pi tool configuration");
       await session.prompt(
-        "Use read_fixture to read the pinned coupon fixture.",
+        investigate
+          ? "Call read_fixture, then return only a JSON object with expected, actual, and summary."
+          : "Use read_fixture to read the pinned coupon fixture.",
       );
       stop.throwIfAborted();
       const assistant = session.messages.filter(
         (message) => message.role === "assistant",
       );
       const last = assistant.at(-1);
+      if (investigate && observed && last?.stopReason === "stop") {
+        try {
+          const evidence = totals.parse(JSON.parse(observed));
+          const parsed = report.parse(
+            JSON.parse(
+              (session.getLastAssistantText() ?? "")
+                .trim()
+                .replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"),
+            ),
+          );
+          if (
+            parsed.expected === evidence.expected &&
+            parsed.actual === evidence.actual
+          ) {
+            investigation = parsed;
+          }
+        } catch {
+          // Free-form or malformed responses are not investigation evidence.
+        }
+      }
       const status =
         failure ??
-        (observed !== undefined && calls === 1 && last?.stopReason === "stop"
+        (observed !== undefined &&
+        calls === 1 &&
+        (!investigate || investigation !== undefined) &&
+        last?.stopReason === "stop"
           ? "observed"
           : "incomplete");
       return {
         status,
         observed,
+        ...(status === "observed" && investigation && guidance
+          ? {
+              investigation,
+              guidanceDigest: createHash("sha256")
+                .update(guidance)
+                .digest("hex"),
+              base: commit,
+            }
+          : {}),
         requests,
         inputTokens: assistant.reduce((total, m) => total + m.usage.input, 0),
         outputTokens: assistant.reduce((total, m) => total + m.usage.output, 0),

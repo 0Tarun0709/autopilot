@@ -83,7 +83,7 @@ test("cancellation closes an in-flight request without invoking a tool", async (
 
 const live = process.env.AUTOPILOT_TEST_LOCAL_PI === "1";
 test(
-  "the local model invokes Pi's only fixture tool in real Docker",
+  "the local model reads and reports pinned evidence through Pi and Docker",
   { skip: !live },
   async () => {
     const cwd = await mkdtemp(join(tmpdir(), "autopilot-pi-fixture-"));
@@ -131,6 +131,30 @@ test(
       assert.equal(result.status, "observed", JSON.stringify(result));
       assert.equal(result.observed, "coupon-pinned");
       assert.ok(result.inputTokens > 0 && result.outputTokens > 0);
+      await writeFile(path, '{"expected":90,"actual":80}\n');
+      git("add", "src/fixture");
+      git("commit", "-qm", "investigation fixture");
+      const base = git("rev-parse", "HEAD");
+      await writeFile(path, '{"expected":1,"actual":2}\n');
+      const investigation = await probeLocalPi({
+        cwd,
+        commit: base,
+        port: Number(AUTOPILOT_LOCAL_PORT),
+        modelId: AUTOPILOT_LOCAL_MODEL,
+        providerId: AUTOPILOT_LOCAL_PROVIDER,
+        upstreamApiKey: AUTOPILOT_LOCAL_API_KEY,
+        investigate: true,
+        maxRequests: 4,
+      });
+      assert.equal(
+        investigation.status,
+        "observed",
+        JSON.stringify(investigation),
+      );
+      assert.equal(investigation.base, base);
+      assert.equal(investigation.investigation?.expected, 90);
+      assert.equal(investigation.investigation?.actual, 80);
+      assert.match(investigation.guidanceDigest ?? "", /^[0-9a-f]{64}$/);
       console.log(
         `Local Pi: ${result.requests} requests, ${result.inputTokens} input tokens, ${result.outputTokens} output tokens`,
       );
