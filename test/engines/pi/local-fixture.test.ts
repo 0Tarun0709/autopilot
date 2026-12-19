@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { verifyCandidate } from "../../../src/sandbox/candidate.js";
 import { probeLocalPi } from "../../../src/engines/pi/local-fixture.js";
 
 const fakeModel = { providerId: "test", modelId: "fixture-model" };
@@ -131,8 +132,20 @@ test(
       assert.equal(result.status, "observed", JSON.stringify(result));
       assert.equal(result.observed, "coupon-pinned");
       assert.ok(result.inputTokens > 0 && result.outputTokens > 0);
+      const config = {
+        cwd,
+        port: Number(AUTOPILOT_LOCAL_PORT),
+        modelId: AUTOPILOT_LOCAL_MODEL,
+        providerId: AUTOPILOT_LOCAL_PROVIDER,
+        upstreamApiKey: AUTOPILOT_LOCAL_API_KEY,
+      };
       await writeFile(path, '{"expected":90,"actual":80}\n');
-      git("add", "src/fixture");
+      const coupon = join(cwd, "src/coupon.sh");
+      await writeFile(
+        coupon,
+        "# Usage: sh src/coupon.sh TOTAL COUPON_DISCOUNT\necho $(( $1 - $2 - $2 ))\n",
+      );
+      git("add", "src/fixture", "src/coupon.sh");
       git("commit", "-qm", "investigation fixture");
       const base = git("rev-parse", "HEAD");
       await writeFile(path, '{"expected":1,"actual":2}\n');
@@ -155,8 +168,37 @@ test(
       assert.equal(investigation.investigation?.expected, 90);
       assert.equal(investigation.investigation?.actual, 80);
       assert.match(investigation.guidanceDigest ?? "", /^[0-9a-f]{64}$/);
+      assert.ok(investigation.investigation);
+      await assert.rejects(
+        probeLocalPi({
+          ...config,
+          commit: base,
+          implementation: {
+            base: "0".repeat(40),
+            investigation: investigation.investigation,
+          },
+        }),
+        /pinned implementation base/,
+      );
+      const implemented = await probeLocalPi({
+        ...config,
+        commit: base,
+        implementation: { base, investigation: investigation.investigation },
+      });
+      assert.equal(implemented.status, "observed", JSON.stringify(implemented));
+      assert.ok(implemented.candidate);
+      assert.equal(implemented.candidate.base, base);
+      const verified = await verifyCandidate(cwd, implemented.candidate, [
+        {
+          name: "apply discount once",
+          command:
+            'test "$(sh src/coupon.sh 100 10)" = 90 && test "$(sh src/coupon.sh 70 3)" = 67',
+        },
+      ]);
+      assert.equal(verified.tree, implemented.candidate.tree);
+      assert.equal(verified.passed, true, JSON.stringify(verified));
       console.log(
-        `Local Pi: ${result.requests} requests, ${result.inputTokens} input tokens, ${result.outputTokens} output tokens`,
+        `Local Pi implementation: ${implemented.requests} requests, ${implemented.inputTokens} input tokens, ${implemented.outputTokens} output tokens`,
       );
     } finally {
       await rm(cwd, { recursive: true, force: true });

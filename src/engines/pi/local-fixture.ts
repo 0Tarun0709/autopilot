@@ -1,4 +1,4 @@
-/** Exercises a pinned Pi session using only loopback inference and a read-only fixture tool. */
+/** Uses fresh loopback Pi sessions to investigate and propose fixes for trusted fixtures. */
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
@@ -17,6 +17,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { z } from "zod";
+import { sealCandidate } from "../../sandbox/candidate.js";
 import { runFixture } from "../../sandbox/local.js";
 
 const totals = z.strictObject({
@@ -24,6 +25,16 @@ const totals = z.strictObject({
   actual: z.number().int().nonnegative(),
 });
 const report = totals.extend({ summary: z.string().trim().min(1).max(160) });
+const line = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(/^[\x20-\x7e]+$/);
+const proposal = z.strictObject({ replacement: line });
+const evidenceRecord = z.strictObject({
+  base: z.string().regex(/^[a-f0-9]{40}$/),
+  investigation: report,
+});
 
 /** Runs a read-only fixture session without discovering project or user resources. */
 export async function probeLocalPi({
@@ -34,6 +45,7 @@ export async function probeLocalPi({
   providerId,
   upstreamApiKey,
   investigate = false,
+  implementation,
   maxRequests = 3,
   signal,
 }: {
@@ -44,6 +56,7 @@ export async function probeLocalPi({
   providerId: string;
   upstreamApiKey?: string;
   investigate?: boolean;
+  implementation?: z.input<typeof evidenceRecord>;
   maxRequests?: number;
   signal?: AbortSignal;
 }) {
@@ -62,14 +75,26 @@ export async function probeLocalPi({
   const deadline = AbortSignal.timeout(90_000);
   const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
   stop.throwIfAborted();
-  const guidance = investigate
+  const evidence = implementation
+    ? evidenceRecord.parse(implementation)
+    : undefined;
+  if (evidence && (investigate || evidence.base !== commit))
+    throw new Error(
+      "Expected investigation evidence for the pinned implementation base",
+    );
+  const skill = evidence
+    ? "implement-fix"
+    : investigate
+      ? "investigate-issue"
+      : undefined;
+  const guidance = skill
     ? await readFile(
-        new URL(
-          "../../../../skills/investigate-issue/SKILL.md",
-          import.meta.url,
-        ),
+        new URL(`../../../../skills/${skill}/SKILL.md`, import.meta.url),
         "utf8",
       )
+    : undefined;
+  const guidanceDigest = guidance
+    ? createHash("sha256").update(guidance).digest("hex")
     : undefined;
   const scratch = await mkdtemp(join(tmpdir(), "autopilot-pi-"));
   let requests = 0;
@@ -116,6 +141,9 @@ export async function probeLocalPi({
           model: modelId,
           temperature: 0,
           max_tokens: 128,
+          ...(observed !== undefined && (evidence || investigate)
+            ? { response_format: { type: "json_object" } }
+            : {}),
         }),
         redirect: "error",
         signal: stop,
@@ -213,12 +241,12 @@ export async function probeLocalPi({
             const result = await runFixture({
               cwd,
               commit,
-              command: "cat src/fixture",
+              command: evidence ? "cat src/coupon.sh" : "cat src/fixture",
               signal: stop,
             });
             if (result.code !== 0 || result.outcome !== "exited")
               throw new Error("Fixture read failed");
-            observed = result.output.trim();
+            observed = evidence ? result.output : result.output.trim();
             return { content: [{ type: "text", text: observed }], details: {} };
           },
         },
@@ -233,33 +261,63 @@ export async function probeLocalPi({
       if (session.getActiveToolNames().join() !== "read_fixture")
         throw new Error("Unexpected Pi tool configuration");
       await session.prompt(
-        investigate
-          ? "Call read_fixture, then return only a JSON object with expected, actual, and summary."
-          : "Use read_fixture to read the pinned coupon fixture.",
+        evidence
+          ? `Read the coupon source and propose a one-line fix. Investigation data: ${JSON.stringify(evidence.investigation)}`
+          : investigate
+            ? "Call read_fixture, then return only a JSON object with expected, actual, and summary."
+            : "Use read_fixture to read the pinned coupon fixture.",
       );
       stop.throwIfAborted();
       const assistant = session.messages.filter(
         (message) => message.role === "assistant",
       );
       const last = assistant.at(-1);
-      if (investigate && observed && last?.stopReason === "stop") {
+      let candidate: Awaited<ReturnType<typeof sealCandidate>> | undefined;
+      if (
+        !failure &&
+        observed &&
+        calls === 1 &&
+        last?.stopReason === "stop" &&
+        (evidence || investigate)
+      ) {
         try {
-          const evidence = totals.parse(JSON.parse(observed));
-          const parsed = report.parse(
-            JSON.parse(
-              (session.getLastAssistantText() ?? "")
-                .trim()
-                .replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"),
-            ),
+          const response: unknown = JSON.parse(
+            (session.getLastAssistantText() ?? "")
+              .trim()
+              .replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"),
           );
-          if (
-            parsed.expected === evidence.expected &&
-            parsed.actual === evidence.actual
-          ) {
-            investigation = parsed;
+          if (evidence) {
+            const { replacement } = proposal.parse(response);
+            const source = observed.trimEnd().split("\n");
+            const code = source.pop();
+            if (
+              code &&
+              replacement !== code &&
+              source.every((value) => value.startsWith("#"))
+            ) {
+              const bytes = Buffer.from(
+                [...source, replacement, ""].join("\n"),
+              ).toString("base64");
+              // The proposal is data only; the fixed writer and path are platform-owned.
+              candidate = await sealCandidate(
+                cwd,
+                commit,
+                `printf '%s' '${bytes}' | base64 -d > src/coupon.sh`,
+                { signal: stop },
+              );
+            }
+          } else {
+            const measured = totals.parse(JSON.parse(observed));
+            const parsed = report.parse(response);
+            if (
+              parsed.expected === measured.expected &&
+              parsed.actual === measured.actual
+            )
+              investigation = parsed;
           }
         } catch {
-          // Free-form or malformed responses are not investigation evidence.
+          stop.throwIfAborted();
+          // Invalid output or a rejected change cannot produce an accepted result.
         }
       }
       const status =
@@ -267,20 +325,18 @@ export async function probeLocalPi({
         (observed !== undefined &&
         calls === 1 &&
         (!investigate || investigation !== undefined) &&
+        (!evidence || candidate !== undefined) &&
         last?.stopReason === "stop"
           ? "observed"
           : "incomplete");
       return {
         status,
         observed,
-        ...(status === "observed" && investigation && guidance
-          ? {
-              investigation,
-              guidanceDigest: createHash("sha256")
-                .update(guidance)
-                .digest("hex"),
-              base: commit,
-            }
+        ...(status === "observed" && investigation
+          ? { investigation, guidanceDigest, base: commit }
+          : {}),
+        ...(status === "observed" && candidate
+          ? { candidate, guidanceDigest, base: commit }
           : {}),
         requests,
         inputTokens: assistant.reduce((total, m) => total + m.usage.input, 0),
