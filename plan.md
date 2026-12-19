@@ -21,10 +21,10 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
-| Next change | Add a separate sandbox-backed Pi implementation session that consumes validated investigation evidence and seals a candidate. Keep publication disabled. |
+| Next change | Wire Pi investigation and implementation into the durable workflow with frozen guidance and persisted usage. Keep publication disabled. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
 | Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: the configured local Pi model read pinned Docker evidence and returned validated coupon totals; offline quota, unavailable inference and cancellation checks passed. |
+| Last verified | 2026-12-19: the local Pi model investigated the coupon fixture, produced a sealed candidate in a separate session, and passed a clean Docker check. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
@@ -52,6 +52,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M4 Pi fixture probe · 2026-12-19 · `pnpm test` plus the opt-in local Pi fixture test · Pi 1.10.0, Ollama 0.40.17 and cached Llama 3.2 3B on the 32 GiB Intel Mac read the exact pinned Docker file in two requests (281 input, 73 output tokens; 16.1 seconds). A zero quota reached no upstream; a 503 and cancellation stopped without a fixture result. This proves the no-fee fixture tool path, not live investigation or coding. OpenAI and Anthropic are intended hosted providers; their environment settings do not enable them and no paid fallback is allowed. Strict project checking remains enabled; third-party declaration checking is skipped for the pinned SDK's generated NodeNext declaration incompatibilities.
 
 - M4 investigation slice · 2026-12-19 · `pnpm test` and the opt-in local Pi fixture test · a fresh read-only Pi session loaded only bundled `investigate-issue` guidance and produced a validated 90-versus-80 coupon report from the pinned Docker copy, not the modified working tree. Evidence includes the base commit and guidance digest. The cached model did not reliably emit a second tool call, so the session validates the final JSON against the first tool's observed totals; malformed or mismatched output is incomplete. Implementation, durable workflow integration and the historical-bug exit gate remain open.
+
+- M4 implementation slice · 2026-12-19 · `pnpm test` and the opt-in Pi/Docker fixture test · detailed bundled skills define authority, workflow steps, failure behavior and example outputs. A fresh session used validated investigation evidence for the same base to propose a one-line fixture fix (2 model requests, 697 input and 26 output tokens). Trusted code applied and sealed it in Docker; a fresh verifier checked two input pairs against the sealed tree. This is a synthetic fixture only; durable integration, trusted guidance pinning and an authorized historical run remain open.
 
 ## 2. Architecture and design decisions
 
