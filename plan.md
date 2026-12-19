@@ -1,0 +1,369 @@
+# Autopilot — implementation plan and project record
+
+**Status: M0 in progress.** The standalone TypeScript toolchain and first policy check are in place. No runnable service, infrastructure or integrations exist yet. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
+
+## 1. Start here on every task
+
+Build a standalone service that notices eligible issues, investigates them and opens **verified draft pull requests** for human review. It must also know when to stop and explain why. GitHub is the first interface, not the scheduler. Pi is a possible engine, not the product. No runtime dependency on `pi-autofix`, GitHub Actions or this document’s original location.
+
+**First working example:** A maintainer reports that refreshing a cart applies a coupon twice. The bot acknowledges once, demonstrates the incorrect total where practical, changes the smallest relevant code and adds a regression test. A fresh reviewer and a clean verifier evaluate exactly those changes. If either finds a problem, the bot repairs the candidate within budget. The result is one draft PR or one clear explanation of what prevented it. A restart at any point must not produce another PR.
+
+### How to use this plan
+
+1. Read the progress record, invariants, relevant milestone and its dependencies. Inspect the actual code, tests, local instructions and working tree. Do not assume planned modules or commands already exist.
+2. Unless the user specifies otherwise, take **one unchecked item** in the earliest unfinished milestone. Deliver a complete, testable change. Do not build future abstractions as part of it.
+3. Test the behavior and its failure path. Run the available project checks. Report skipped checks and what remains unproven. Never use real credentials, paid models or external writes merely to complete a checkbox without authorization.
+4. Update the checkbox and progress record in the same change. A milestone closes only when its **exit test** passes. Record reproducible evidence, not just “done.” A mock test cannot satisfy a live gate.
+5. If the implementation diverges, reconcile it here. Preserve milestone IDs. For changes to trust boundaries, persistent contracts or product scope, document the decision and migration impact; ask before weakening a safety requirement. Never treat a previous conversation as required context.
+
+### Progress record — replace the current handoff, keep evidence
+
+| Field | Current value |
+|---|---|
+| Current milestone | M0 — local foundation |
+| Next change | Add local PostgreSQL via Compose, versioned migrations and isolated integration test setup. |
+| Completed gates | None; the first M0 item is complete. |
+| Blockers | None for M0. Live integration requires an authorized test installation later. |
+| Last verified | 2026-12-19: all four offline checks passed in a fresh temporary copy with Node 26.13.0 and pnpm 11.9.0. |
+
+Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
+
+- M0 item 1 · 2026-12-19 · `pnpm install --offline --frozen-lockfile` (warm store), `pnpm build && pnpm lint && pnpm format:check && pnpm test` · clean copy passed, and inverting the enablement predicate in that copy made the disabled-repository test fail · policy unit only; workflow wiring and database integration remain unverified.
+
+## 2. Architecture and design decisions
+
+Read this section as the system map. Section 3 defines what must never happen, section 4 specifies the durable execution protocol, and section 5 determines when to build each piece. The diagrams describe intended behavior, not deployed infrastructure.
+
+### 2.1 Overall architecture — who talks to whom
+
+```text
+Maintainer / reporter                         Human reviewer
+        │ issue, command                            ▲ draft PR
+        ▼                                           │
+┌────────────────────── External systems ───────────────────────┐
+│ GitHub App installation: issues, comments, repository, PRs   │
+└─────────┬──────────────────────────────────────────▲─────────┘
+          │ signed webhook                           │ scoped API calls
+┌─────────▼─────────── Integration plane ─────────────┴─────────┐
+│ Inbound: verify + normalize       Outbound: GitHub adapter    │
+└─────────┬──────────────────────────────────────────▲─────────┘
+          │ normalized event                         │ authorized intent
+┌─────────▼───────────── Control plane ──────────────┴─────────┐
+│ Inbox → eligibility → workflow → evaluation → publisher      │
+│                           ↕                                 │
+│ PostgreSQL: run state, tasks, queue, evidence, usage, audit  │
+│                           ↕                                 │
+│ Trusted worker: claim, dispatch, validate results, reconcile │
+└─────────┬──────────────────────────────────────────▲─────────┘
+          │ bounded task + snapshot                  │ artifacts only
+┌─────────▼───────────── Execution plane ────────────┴─────────┐
+│ Disposable environments: implement | review | verify         │
+│ Coding and review only → scoped model broker → model API     │
+└─────────────────────────────────────────────────────────────┘
+```
+
+The three planes are **responsibility and trust boundaries**, not three services. The integration plane translates external events and effects. The control plane owns durable decisions and authority. The execution plane performs bounded engineering tasks without control-plane credentials. GitHub never invokes a model directly; a sandbox never publishes a PR. A future tracker such as Linear supplies a work item, while an independently authorized Git host supplies the source and publication target.
+
+### 2.2 Core architecture — how code makes decisions
+
+Use a functional core with a thin application layer for I/O. The diagram below shows **source dependencies**, not network traffic. Arrows point to the code a module may import.
+
+```text
+entrypoints ───► workflow handlers ───► domain + policy
+     │                  │                       ▲
+     │                  ▼                       │
+     └──► adapters ──► application contracts ────┘
+```
+
+- **Domain:** plain values for run, task, candidate and evidence. Keep state transitions and identity checks deterministic. Pass current time and remaining budget in as values so tests can reproduce a decision.
+- **Policy:** evaluates authorization, allowed changes, budget and publication rules. Return a typed decision with a reason. Never fetch permissions or execute a command inside a rule.
+- **Workflow:** loads facts, invokes rules, persists accepted transitions and schedules work. Separate the decision to publish from the network operation that creates a PR.
+- **Contracts:** define the smallest capability needed by a caller, near that caller. Examples: read a pinned snapshot, review a sealed candidate, record a result, reconcile a draft. Use domain values at the boundary. Do not build one universal agent or provider interface.
+- **Adapters:** implement those capabilities using GitHub, PostgreSQL, pg-boss, Docker or a model SDK. Translate external errors into typed outcomes. Entry points assemble concrete dependencies; the domain imports none of them.
+
+**Example: a reviewer finishes after verification.** The review adapter validates the report shape. The worker submits a completion keyed by task, lease and candidate. In one transaction the workflow locks the run, rejects stale results, loads the matching verification and asks the core for a decision. The core returns `wait`, `repair`, `publish` or `stop` with a reason. The workflow saves the result and enqueues at most one next task. No network call happens while holding the lock. The publisher later rechecks external facts before writing. Test the decision with plain values, the race with real PostgreSQL and the write with a GitHub double.
+
+### 2.3 Architecture decisions
+
+| Decision | What it means for code |
+|---|---|
+| Modular monolith | One TypeScript codebase. API and worker entry points can run separately. Begin with one general worker pool, not a service per role. |
+| Durable, predefined workflow | Application code chooses transitions. PostgreSQL stores truth; pg-boss delivers work at least once. No agent decides its own permissions, budget, retries or publication. |
+| Replaceable execution | Start with deterministic fixtures, then one real coding engine. Independent review means a fresh session with read-only access, not necessarily a different vendor. |
+| Immutable candidates | Review, verification, repair history and publication refer to a specific base and exact proposed tree. Never transfer approval to edited or rebased code. |
+| Human control | Draft only. No merge, approval, deployment, automatic ready-for-review or silent fallback to a normal PR. |
+| Local first | Node.js LTS, strict TypeScript, pnpm, ESLint, Prettier, Node test runner, PostgreSQL and Docker Compose. Pin compatible versions at setup. Fastify, Octokit, Zod, pg, pg-boss and Pino enter when needed. |
+| Hosting deferred | Local development first. A persistent API, worker and durable store are required for unattended use. Where they run, the production isolation provider and model vendor remain open. |
+
+**Not in the first product:** arbitrary public workloads, dashboards, embeddings, autonomous task graphs, distributed editing, long-lived agent memory, microservices, Kubernetes or a custom workflow framework. Revisit only with a concrete failure or measured need. Never make auto-merge a side effect of scaling up.
+
+### 2.4 Runtime architecture — what runs where
+
+```text
+Persistent API process ──► PostgreSQL ◄──► Worker process(es)
+                            + pg-boss          │
+                                               ├─ trusted integration operations
+                                               ├─ scheduled reconciliation
+                                               └─ disposable task environments
+```
+
+| Runtime | Lifetime | Authority and recovery |
+|---|---|---|
+| API | Long-running, stateless between requests | Verify ingress, persist deliveries and schedule processing. No repository execution or publishing. Restart behind the same webhook endpoint. |
+| Worker pool | Long-running, horizontally replicable | Claim leased tasks. Invoke trusted adapters or provision isolated environments. Recover from durable records, never from a process-local session. |
+| PostgreSQL | Persistent | Authoritative domain state and job delivery. Back up and restore together; reconcile remote side effects after restore before resuming publication. |
+| Publisher | Trusted task handler initially | Only this path can request branch/PR write authority. Module boundaries alone do not isolate secrets. Use a separate credential-bearing process or broker before sharing infrastructure with untrusted tenants. |
+| Sandbox | Per task or permitted investigation/implementation session | Receives scoped files, limits and cancellation. Discard after bounded outputs are collected. Never rely on its disk for recovery. |
+
+Locally, run the API and worker from one checkout with a disposable development database and Docker for trusted fixtures. For unattended operation, keep API, workers and storage available independently of the developer laptop. Scale by adding workers against the same queue before introducing specialist pools. The runtime design does not select a cloud vendor.
+
+### 2.5 Data architecture — what survives a restart
+
+```text
+Workspace → installation → repository → issue → run → candidate(s)
+                                      delivery ↗  ├─ tasks → execution attempts
+                                                  ├─ artifacts → evidence
+                                                  ├─ usage + audit events
+                                                  └─ publication intent → remote PR
+```
+
+A delivery is an observation, not a run. Multiple deliveries can describe the same issue. A run freezes one authorized snapshot; each repair adds a candidate. A worker retry adds an execution attempt, not a candidate. Tasks before implementation are run-scoped; review and verification also carry a candidate identity. The queue tells a worker **what to load**, never which candidate is approved. GitHub remains authoritative for current access, issue state and remote refs; the database records what was observed and decided. See section 4 for constraints.
+
+### 2.6 Engineering architecture — one writer, two independent gates
+
+```text
+Pinned base + issue + policy
+          │
+  investigate → implement/repair ◄──────── bounded feedback
+                       │                          ▲
+                seal candidate                    │
+                 ┌─────┴─────┐                    │
+                 ▼           ▼                    │
+           fresh review   clean verification      │
+                 └─────┬─────┘                    │
+                       ▼                          │
+                 deterministic join ── repair ────┘
+                       ├─ stop / request input
+                       └─ revalidate → publish draft
+```
+
+The implementer is the only writer of a proposed change. The reviewer inspects a read-only materialization; the verifier can write build outputs only in its own disposable copy. Neither gate edits the sealed artifact. The publisher materializes the approved tree, never a worker’s dirty checkout. Parallelism starts with independent checks, not competing edits.
+
+### 2.7 Evolution — what changes at scale
+
+- **M0–M6:** one codebase, fixed stages, one general worker pool, one Git host. A second worker must be able to finish work started by the first.
+- **M7–M9:** add isolation, quotas and alternate adapters without changing candidate semantics. Separate privileged processes when trust boundaries demand it. Split queues only when measurements show contention.
+- **M10:** a parent coordinator tracks dependencies between child runs. Each child still owns one repository, authorization snapshot, candidate history and publication decision. The parent can block or schedule work, never bypass a child’s gates. See M10 for activation criteria.
+
+### 2.8 Component ownership
+
+Create modules only when they have real callers. The following are ownership boundaries, not a skeleton to generate:
+
+| Location | Owns | Must not own |
+|---|---|---|
+| `src/entrypoints/` | API/worker startup, dependency wiring, graceful shutdown | Business decisions |
+| `src/domain/`, `src/policy/` | Plain types, eligibility, limits, candidate and publication rules | SDK objects, SQL, network calls |
+| `src/workflow/` | Stage handlers, transitions, joins, retry decisions, bounded feedback | GitHub payloads, provider sessions, sandbox internals |
+| `src/integrations/github/` | Authentication, webhook translation, current permissions, remote API calls | Coding logic or approval decisions |
+| `src/engines/` | Investigation, implementation and review adapters; prompts and schema conversion | Publishing, credentials for repository writes, queue scheduling |
+| `src/sandbox/` | Snapshot materialization, isolation, limits, environment cleanup | Deciding whether an issue deserves work |
+| `src/publishing/` | Revalidation, publication intent and remote reconciliation | Running repository code |
+| `src/infrastructure/`, `migrations/` | Transactions, queue, artifact storage, logging and versioned schema | Engineering policy |
+| `test/` | Fixtures, unit, integration, end-to-end and opt-in evaluation suites | Requiring live credentials for normal checks |
+
+Normalize data at boundaries. Keep contracts narrow: a coding operation returns a proposed change and evidence, a reviewer returns findings, and a sandbox exposes bounded operations. Pass cancellation and deadlines explicitly. Do not return provider sessions or raw database rows to the workflow. Prefer functions over generic service classes. Borrow ideas from the earlier prototype only after testing them against these boundaries.
+
+## 3. Non-negotiable invariants
+
+- **Authorization precedes cost and writes.** Match installation, workspace, repository and actor using stable IDs and current permissions. Start with explicitly enabled repositories and trusted reporters. An outsider’s issue can be considered only after authorized maintainer action. Ignore self-generated events. An issue, comment, model response or repository instruction cannot grant authority.
+- **Freeze the inputs.** Capture the issue revision, base commit, effective policy, verification recipe and environment identity. Read `.autopilot.yml` only from the trusted base. Validate strictly; service and workspace restrictions override repository preferences. Missing required checks, invalid configuration or unknown permissions fail closed.
+- **Isolation is enforced, not prompted.** Treat issue text, source, dependencies, model output and logs as untrusted. Never execute repository code in the API, worker host or publisher. No host socket, host credentials, database access, production secrets or GitHub tokens inside repository execution. Broker model access outside untrusted commands. Deny network by default; allow only necessary scoped services. Destroy environments on every outcome; reap orphans.
+- **The platform determines the diff.** Extract it from the disposable workspace, including permitted new files. Reject traversal, unsupported modes, symlinks, submodules, binaries and protected paths by default. Enforce file/byte caps. Block workflow, deployment, secret, policy and verification-harness changes; require explicit policy for sensitive areas. Never trust a model's file list or claim that tests passed.
+- **Evidence is candidate-specific.** Require matching run, candidate, base, resulting tree and effective check configuration. A reviewer cannot edit. A verifier cannot call models. Neither sees the implementer’s conversation. Passing tests cannot override review blockers or vice versa. Missing, invalid, stale or incomplete results never authorize publication.
+- **Bound all work.** Count cost and elapsed time even on errors. Reserve shared budget atomically before paid work, reconcile actual usage and stop when limits cannot be enforced. Cancel outstanding work on closure, stop, revocation or expiry. Late results cannot revive a run.
+- **Remote writes are recoverable, not exactly once.** Persist intent, use stable remote identifiers and reconcile uncertain responses before retrying. Never force-push over human changes. Audit target CI before enabling bot pushes: even a draft or branch push can run privileged workflows.
+- **Data stays scoped.** Enforce workspace/repository isolation on reads, writes, artifacts and worker claims. Minimize retention, redact and bound output, sanitize public summaries and avoid raw transcripts. Store technical evidence, not private model reasoning.
+
+### Pilot defaults to validate, not service guarantees
+
+Automatic work off until onboarding. Once enabled: eligible bug reports on open, authorized label or `@autopilot fix`; one active run per issue and one executing run per repository. Three candidates **total**, two transient retries per task, 30 minutes per run, 20 files and 1 MiB per patch. Start sandbox testing at 2 CPUs, 4 GiB memory and 10 GiB disk. Require explicit monetary caps before enabling paid operations. Tighten by default; make exceptions deliberate and auditable.
+
+## 4. Execution contract
+
+### Identity and persistence
+
+| Record | Required meaning and constraints |
+|---|---|
+| Workspace → installation → repository | Ownership, provider IDs, enabled state and approved policy. Revocation disables new work immediately. |
+| Delivery → issue | Unique provider/delivery ID; unique source/repository/external issue ID. Re-read current state on stale or reordered events. Store a minimal durable inbox. |
+| Run | One resolution of a frozen issue revision. Partial unique constraint for active work per issue. Distinguish duplicate events from an explicit authorized new run. |
+| Task | Unique logical key per run, stage and candidate where relevant. Record execution number, lease/fencing token, deadline, status and output reference. Queue only identifiers. |
+| Candidate | Unique run/attempt number; parent candidate, base SHA, immutable patch digest and resulting tree ID. A repair produces a new record. |
+| Artifact | Versioned schema, scope, digest, size and retention. Start with bounded JSON and small patches in PostgreSQL; add private object storage when measured sizes justify it. |
+| Publication | Unique intent per run and target, deterministic branch, expected tree/commit, remote PR ID and reconciliation state. A later feedback run links to the existing PR. |
+| Usage and audit | Budget reservations and actual spend, actor, decision, reason and timestamps. Avoid secrets or raw prompts. |
+
+Commit each accepted result, transition and follow-up enqueue in one database transaction using pg-boss transaction support. If incompatible with chosen versions, use a transactional outbox and document why. Do not hold a transaction open during remote work. Accept completion only for the current lease on an active run. Heartbeat long tasks, recover expired leases and reconcile stranded work. Serialize the review/verification join so concurrent completions schedule at most one next step.
+
+### Run lifecycle
+
+```text
+receive → eligibility → triage → investigate → implement → validate candidate
+                                                         ↓
+                                               review || verify
+                                                         ↓
+                                                     evaluate
+                                          ┌──────────────┼──────────────┐
+                                        repair         publish         stop
+                                          ↓              ↓
+                                    new candidate     draft opened
+```
+
+| Stage | Required output and decision |
+|---|---|
+| Receive | Verify signature on raw bytes, bound size, validate event and installation. Persist and enqueue before acknowledging; no agent work in HTTP. Aim below one second; GitHub allows ten and does not automatically retry failures. Reconcile missed events. |
+| Eligibility and triage | Rules first. Classify as actionable, ignored, needs information or needs approval. An optional model can advise, never authorize. Keep one editable status comment. Release execution resources while waiting. |
+| Investigate | Record expected vs actual behavior, relevant files/callers, existing tests, reproduction evidence or reason unavailable, uncertainty and risks. Prefer a focused failing repro when practical; no artificial mandatory red/green test. |
+| Implement | Use frozen issue, evidence, repository guidance and prior candidate feedback. Make the smallest complete change and meaningful tests. Investigation may share a session, but persist its evidence so a restart does not require that session. |
+| Validate | Independently extract, inspect and reconstruct the candidate against the clean pinned base. Reject empty, repeated or unsafe proposals. Seal artifacts before fan-out. |
+| Review | Fresh read-only session checks behavior, regressions, scope, test adequacy and bypasses. Validate findings with severity, location where applicable, problem and suggested correction, plus inspected and unchecked areas. Blockers prevent publication; suggestions and nits are advisory. |
+| Verify | Reconstruct the exact tree in a separate clean environment. Run trusted configured install, type, lint, test and build steps as applicable. Capture exit status, timeout, duration and bounded redacted excerpts. Compare ambiguous failures with the unchanged base. No check silently skipped. |
+| Evaluate | Wait for both valid results. On repairable failures send specific blockers and first/last failure excerpts, not raw logs. Repair from the previous candidate; validate and rerun **both** gates. Stop on exhausted budget, repeated proposals or no progress. |
+| Publish | Perform the protocol below. Record the actual branch, commit and draft URL. Update the status comment with evidence, limits and next action. A failed notification must not repeat publication. |
+
+**Failure semantics:** transient provider errors, provisioning failures and worker loss retry only the affected task with bounded backoff and jitter. Invalid model output gets bounded schema retries, never implicit approval. Candidate-caused failures consume engineering attempts. Baseline failures, unsupported environments and unavailable dependencies are not proof of a bad fix. Stop or request human action when unresolved. Store a typed reason, not just `failed`.
+
+**Lifecycle changes:** closure, cancellation and revocation fence pending work. On material issue, policy or base changes, mark the run stale and require fresh validated work. Waiting for information or approval does not hold a worker; an authorized response rechecks eligibility and starts a fresh snapshot when inputs changed. A retry keeps prior evidence and creates a linked run. Never loop automatically on the bot’s own messages.
+
+### Publication protocol
+
+1. Confirm enabled installation, current permissions, issue state/revision, policy, base SHA, time limits, target CI safety and draft support. Check the exact candidate’s review and verification again. Never silently rebase.
+2. Store intent and deterministic branch `autopilot/issue-<number>-run-<id>`. Reconcile any existing branch and PR, including closed PRs, before mutation. If identity or ownership differs, stop for a maintainer.
+3. Using only trusted Git operations or GitHub APIs, create the expected commit from the sealed tree. Confirm remote tree equality and recheck eligibility before opening the draft. Do not run hooks or repository scripts. Stop and record partial state if access or base changes mid-operation.
+4. Create or recover one draft linked to the issue. Include root cause, changed behavior, exact checks, advisory findings, limitations, attempts and base. Persist remote identity before notifications. On ambiguous API responses reconcile first; never blindly recreate or delete remote work.
+
+## 5. Build sequence and release gates
+
+Proceed in order unless a dependency is explicitly stated otherwise. The offline path must stay runnable without real GitHub or model access. Each exit test adds a lasting regression case.
+
+### M0 — Local foundation
+
+- [x] Initialize a standalone Git repository if absent, pin Node/pnpm, configure strict TypeScript, lint, formatting and offline tests. Add README setup and scripts `build`, `lint`, `test`, `format:check`. Start with a real policy test: disabled repositories cannot start work.
+- [ ] Add local PostgreSQL via Compose, versioned migrations and isolated integration test setup. Document environment variables with safe examples; ignore secrets and generated output.
+- [ ] Prove that a domain write and a queued task commit or roll back together. Document the selected dependency versions and transaction approach.
+
+**Exit:** clean checkout passes the four offline commands. `pnpm test:integration` against disposable PostgreSQL proves migration from empty and atomic rollback. No paid or remote service required.
+
+### M1 — Signed issue to durable acknowledgment
+
+- [ ] Add API and worker entry points. Normalize GitHub installation, issue and comment events. Verify signatures, reject invalid input, deduplicate deliveries and persist authorized scope.
+- [ ] Implement trusted defaults, current permission checks, `issues.opened`, authorized labels, `@autopilot fix`, closure and installation/repository removal. Ignore bot loops and PR comments masquerading as issue commands.
+- [ ] Maintain one recoverable status comment. Test using recorded synthetic payloads and a fake GitHub adapter. Document development App permissions: metadata read, issues read/write, contents read initially; defer publishing rights.
+
+**Exit:** replay duplicate and reordered signed fixtures. One eligible issue yields one pending run and acknowledgment. Invalid, disabled or unauthorized input starts nothing. Closure or removal prevents dispatch. No model calls.
+
+### M2 — Complete offline workflow before real agents
+
+- [ ] Persist frozen runs, task leases, structured artifacts, immutable candidates and typed terminal reasons. Add deadlines, cancellation, heartbeat recovery and stale-completion fencing.
+- [ ] Implement the transition table with a deterministic fixture engine, fake review/verification and a recording publisher that cannot write remotely. Add budget and concurrency controls.
+- [ ] Build the coupon fixture: candidate 1 passes tests but fails review; candidate 2 passes review but fails tests; candidate 3 passes both. Add exhaustion and duplicate-completion variants.
+
+**Exit:** `pnpm test:e2e` proves only candidate 3 reaches the recording publisher, once. Kill and restart the worker between stages; completed outputs survive. Race both gates, expire a lease and cancel mid-task. No late or mismatched result advances the run.
+
+### M3 — Real local execution boundary
+
+- [ ] Materialize a pinned, credential-free source snapshot into a disposable local Docker environment for trusted fixtures only. Enforce resource, path, network, process and output limits. Test cleanup on cancellation and host restart.
+- [ ] Extract and seal changes independently, including new files. Prove path/mode policy, protected-file rejection and byte limits. Build separate read-only review and writable disposable verification copies.
+- [ ] Implement real operator-defined checks, baseline comparison, bounded failure feedback and distinct timeout/infrastructure outcomes. Keep secret-bearing services out of the sandbox.
+
+**Exit:** `pnpm test:sandbox` uses real Docker and fixture code. Verify matching tree IDs, denied reviewer writes, no host credentials, rejected unsupported files, failed-check classification and eventual cleanup. Mocks do not pass this gate.
+
+### M4 — Real investigation and coding, publication disabled
+
+- [ ] Choose one engine using tool isolation, cancellation, structured output, cost reporting and licensing as criteria. Record the decision. Keep fixture and real adapters behind the same application contract.
+- [ ] Implement scoped model access, budget reservation/reconciliation, investigation evidence, focused tests, patch extraction and cancellation. No external publication credentials.
+- [ ] Run an authorized historical bug against its pre-fix snapshot. Exclude the human patch, future history and hidden acceptance checks from model context.
+
+**Exit:** an opt-in live run produces a reconstructable candidate, an evidence report and measured usage. Independently exercise expected behavior. Demonstrate that a depleted budget prevents another paid invocation. Keep live writes off.
+
+### M5 — Independent review and bounded repair
+
+- [ ] Add a fresh reviewer session, validate its structured report, derive blockers in code and run alongside the real verifier. Do not hand the reviewer the proposed rationale as ground truth.
+- [ ] Connect repair to the previous candidate and bounded feedback. Test malformed output, missing evidence, repeated patches, baseline failures, mixed candidates and three-attempt exhaustion.
+- [ ] Generate a safe human summary for success, waiting and failure. Show what was not checked. Retain detailed evidence privately.
+
+**Exit:** real-model dry run on a controlled issue passes both gates for one exact tree. Deterministic regression tests demonstrate rejection and repair, including a passing-test candidate with a genuine review blocker. No remote write path enabled.
+
+### M6 — v0.1: controlled issue-to-draft pilot
+
+- [ ] Onboard one disposable repository with explicit authorization. Check draft support, branch protection, CI triggers, permissions and secrets. Enable scoped contents and pull-request write access only in the trusted publisher.
+- [ ] Implement publication intent, branch/tree verification, duplicate reconciliation, safe summaries and issue linking. Add failure injection after branch creation and after remote PR creation but before local persistence.
+- [ ] Run a live signed webhook through the entire path. Test revocation, issue closure and stale base just before publication. Document how to disable automation and clean up pilot resources.
+
+**Exit:** opening an eligible issue without manual dispatch produces one matching draft PR in the authorized test repository. Replaying delivery and recovering from ambiguous writes never duplicates it. A human inspects the diff and evidence. No auto-merge.
+
+### M7 — v0.2: reliable teammate
+
+- [ ] Add authorized `stop`, `status`, `retry`, clarification and approval handling. Support material issue edits and reopen events without churn. Reconcile missed deliveries, stranded tasks, abandoned sandboxes and uncertain publications.
+- [ ] Handle explicit maintainer requests to address PR feedback. Link a new run to the existing draft, pin its head, rerun all gates and update only an unchanged bot-owned branch. Stop on human edits or closed PRs.
+- [ ] Enforce workspace budgets, fair concurrency, scoped artifact access, deletion and retention. Exercise permission rotation, cross-workspace denial, backup restore, graceful shutdown and emergency disablement.
+- [ ] Add structured events, operational alerts and runbooks. Decide hosting only when ready for unattended operation. Require stronger production isolation before accepting untrusted code.
+
+**Exit:** unattended controlled pilot survives service restarts, webhook downtime, competing workspaces, revoked access and provider outages. Commands and feedback cannot spawn duplicate work. Demonstrate recovery and deletion using test data.
+
+### M8 — Evidence and rollout decision
+
+- [ ] Grow the historical fixture set toward 20–30 representative bugs. Keep hidden tests and human fixes separate. Record base, model/version, settings, policy, checks, cost, latency and outcome for each run.
+- [ ] Compare coding alone, verification, investigation, independent review and bounded repair offline under comparable budgets. Never bypass production gates for an experiment. Inspect false successes manually.
+- [ ] Before expanding access, agree on quality, spend and reliability thresholds with maintainers. Record actual results, rejected PR reasons, regressions and a go/no-go decision. Small samples guide investigation, not broad claims.
+
+**Exit:** reproducible report shows correctness, cost and failure modes against a baseline. No unresolved isolation, wrong-tree publication or duplicate-write failures. A failed rollout gate narrows scope; it does not justify weakening verification.
+
+### M9 — v1.0: multi-repository platform
+
+- [ ] Onboard multiple repositories and workspaces independently with quotas, access isolation, per-repository policies, versioned configuration and audit trails. Prove no head-of-line blocking from a single noisy repository.
+- [ ] Qualify another coding or review engine using contract tests and the benchmark. Add a second external issue source when needed; map its issue to an explicitly authorized code repository. Do not assume the issue tracker owns the Git host.
+- [ ] Package documented local, self-hosted and managed deployment profiles as demand warrants. For customer runners, use outbound authenticated claims, scoped identities, revocation, capability checks and an explicit data-export policy. Never trust a runner from another workspace to verify a candidate.
+
+**Exit:** demonstrate concurrent isolated repositories, an engine swap without workflow changes, and recovery during an upgrade. Each advertised deployment or integration passes the same end-to-end safety suite. Record unsupported profiles explicitly.
+
+### M10 — Ultimate state: coordinated engineering across repositories
+
+These are conditional delivery tracks, not prerequisites for v1.0. Require an observed need and a comparison against the simpler workflow before enabling each.
+
+| Trigger | Capability to build | Proof required |
+|---|---|---|
+| Review starvation or distinct compute needs | Independently scaled research, coding, review and verification pools | Queue latency improves without lost work or broken fairness. |
+| Complex bugs routinely miss callers or reproduction | Parallel read-only investigation tasks with structured evidence, conflict reporting and one implementation owner | Better hidden-test outcomes at acceptable cost; no shared mutable checkout. |
+| Fixed stages cannot express recurring dependencies | Bounded planner-proposed task graphs; deterministic validation of task types, dependencies, cycles, fan-out, authority and spend | Invalid graphs rejected; restart, cancellation and budget propagation verified. Evaluate managed durable execution before building a general scheduler. |
+| One issue genuinely spans services | Parent issue plan, per-repository child runs, pinned dependency versions, compatibility checks, coordinated draft PRs and explicit release order | Each repository independently authorized and verified; partial failure visible and recoverable. Never claim atomic cross-repository publication. |
+| Operators need visibility beyond issue comments | Scoped run history, evidence, usage and controls; use outcome data to improve versioned policies through reviewed experiments | No cross-tenant access; changes measurable, reversible and human-approved. |
+
+**Ultimate acceptance scenario:** a permitted external issue maps to backend, SDK and frontend repositories. Independent investigations produce evidence. The system schedules bounded child runs, verifies each candidate and their combined compatibility, then opens linked drafts with a review order. If one repository loses authorization, work there stops, affected dependencies are blocked, existing remote state is reconciled and maintainers see exactly what remains. Humans own every merge and release.
+
+## 6. Operating and testing reference
+
+**Planned commands** — add them as the corresponding gates arrive. Default checks never depend on live credentials. Live modes require explicit opt-in, a named authorized target, spending limits and a separate publication switch.
+
+| Command | Scope |
+|---|---|
+| `pnpm build`, `pnpm lint`, `pnpm format:check`, `pnpm test` | Offline compile, static checks and unit tests |
+| `pnpm test:integration` | Disposable PostgreSQL, transactions, isolation and queue recovery |
+| `pnpm test:e2e` | Deterministic workflow, synthetic delivery and remote API doubles |
+| `pnpm test:sandbox` | Real local isolation and verification boundaries |
+| `pnpm test:live` | Explicitly authorized provider pilot; dry-run publication by default |
+| `pnpm dev:api`, `pnpm dev:worker` | Local processes with validated environment and graceful shutdown |
+
+**Operational evidence:** correlate workspace, repository, issue, run, candidate and task IDs. Monitor webhook response time, queue age, lease expiry, sandbox cleanup, provider failures, gate outcomes, ambiguous writes, total run time and spend. Alert on repeated reconciliation failures and budget anomalies. Never log credentials, raw private source or complete prompts.
+
+**Product evidence:** report correct fixes / attempted issues, incorrect passing candidates / passing candidates, accepted drafts / submitted drafts, total cost / accepted fixes, time to draft, human intervention and post-merge regressions. Report counts and unresolved drafts separately; zero denominators are unknown, not success.
+
+**Open decisions and deadlines:** select the first model and cost ceiling before M4; pilot App, repository and CI policy before M6; hosting, production isolation, data region, retention and incident owner before unattended use in M7; rollout thresholds before M8 measurements. Avoid buying infrastructure to settle an architectural question that a local fixture can answer.
+
+## 7. Reference notes
+
+This plan distills the original `pi-autofix/plan.md` discussion. That transcript is background only. The prototype’s useful precedents are independent review, bounded failure excerpts, isolated patch validation and a real Docker smoke check. Its shell orchestration, Actions artifacts and environment-only job state are not requirements.
+
+- [GitHub webhook failures](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries) and [pull request API](https://docs.github.com/en/rest/pulls/pulls): confirm current delivery, permissions and draft support during onboarding.
+- [pg-boss transaction adapters](https://github.com/timgit/pg-boss/blob/master/docs/api/adapters.md): verify the pinned release with a rollback test.
+- [Agentless](https://arxiv.org/abs/2407.01489), [SpecRover](https://haifengruan.com/assets/pdf/specrover_icse25.pdf), [patch correctness](https://arxiv.org/abs/2503.15223) and [agent-generated tests](https://arxiv.org/abs/2602.07900): motivation for focused investigation and complementary checks, not proof that more agents improve this product. Use M8 to test that assumption.
