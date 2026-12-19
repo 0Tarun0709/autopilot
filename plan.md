@@ -20,8 +20,8 @@ Build a standalone service that notices eligible issues, investigates them and o
 
 | Field | Current value |
 |---|---|
-| Current milestone | M3 — real local execution boundary (not started) |
-| Next change | Materialize a pinned, credential-free source snapshot in a disposable Docker environment for trusted fixtures. |
+| Current milestone | M3 — real local execution boundary (in progress) |
+| Next change | Verify cleanup across a Docker host restart, then extract and seal changes independently. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow. |
 | Blockers | None known for local M3 work. Live integration requires an authorized test installation later. |
 | Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, 14 PostgreSQL integration tests and 3 offline end-to-end tests passed. |
@@ -38,6 +38,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M2 snapshot and lease slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · a pending run cannot claim triage before snapshot sealing; concurrent claims, heartbeat expiry, token rotation, retry limits, duplicate completions, deadline, closure and revocation were exercised in PostgreSQL · no worker dispatch, artifact storage or terminal-state reconciliation yet.
 
 - M2 · 2026-12-19 · `pnpm test:e2e` · only coupon candidate 3 reached the local recording publisher, once; killing and restarting the fixture worker preserved committed outputs. Concurrent gate completions, wrong-tree and duplicate results, expired leases, cancellation and budget exhaustion were exercised in PostgreSQL · the offline worker polls durable task rows committed with each transition; no real repository execution, model calls or remote publication were tested.
+
+- M3 sandbox slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:sandbox` · five real Docker tests verified pinned snapshot content, lack of host checkout/credential access, resource limits, rejected symlinks, capped output, timeout and cleanup after cancellation or runner death · Docker host restart, patch sealing, and independent verification are unverified.
 
 ## 2. Architecture and design decisions
 
@@ -342,7 +344,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M3 — Real local execution boundary
 
-- [ ] Materialize a pinned, credential-free source snapshot into a disposable local Docker environment for trusted fixtures only. Enforce resource, path, network, process and output limits. Test cleanup on cancellation and host restart.
+- [x] Materialize a pinned, credential-free source snapshot into a disposable local Docker environment for trusted fixtures only. Enforce resource, path, network, process and output limits. Test cleanup on cancellation and runner death.
+- [ ] Verify orphan cleanup across a Docker host restart on an isolated test host.
 - [ ] Extract and seal changes independently, including new files. Prove path/mode policy, protected-file rejection and byte limits. Build separate read-only review and writable disposable verification copies.
 - [ ] Implement real operator-defined checks, baseline comparison, bounded failure feedback and distinct timeout/infrastructure outcomes. Keep secret-bearing services out of the sandbox.
 

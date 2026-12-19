@@ -112,3 +112,18 @@ and kills and restarts a separate fixture worker. The recording publisher
 writes only to the local `recorded_drafts` table. No model, repository code,
 GitHub credentials, or GitHub writes are involved. The webhook worker cannot
 dispatch these tasks.
+
+## Local Docker sandbox
+
+Cache the pinned BusyBox image once, then run the sandbox tests offline:
+
+```sh
+docker pull busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+pnpm test:sandbox
+```
+
+The runner accepts only trusted fixtures. It streams regular files from a
+pinned Git commit into a private tmpfs, without mounting the host checkout or
+passing through credentials. The tests exercise Docker limits, cancellation,
+and cleanup after the host runner process is killed. They do not restart the
+Docker daemon or establish a production isolation boundary.
