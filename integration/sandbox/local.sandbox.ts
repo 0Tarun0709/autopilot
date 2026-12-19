@@ -8,6 +8,11 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import {
+  reviewCandidate,
+  sealCandidate,
+  verifyCandidate,
+} from "../../src/sandbox/candidate.js";
 import { runFixture } from "../../src/sandbox/local.js";
 
 const exec = promisify(execFile);
@@ -162,6 +167,66 @@ test("cancels a live fixture and verifies Docker resource settings", async () =>
   await assertRemoved(name);
 });
 
+test("seals new and changed files and gives review and verification independent copies", async () => {
+  const candidate = await sealCandidate(
+    cwd,
+    commit,
+    "echo fixed > src/fixture; echo added > src/new",
+  );
+  const reviewed = await reviewCandidate(
+    cwd,
+    candidate,
+    `set -eu
+    test "$(cat src/fixture)" = fixed
+    test "$(cat src/new)" = added
+    if rm src/new || touch new; then exit 1; fi
+    test "$(id -u)" = 65534`,
+  );
+  assert.equal(reviewed.code, 0, reviewed.output);
+  assert.equal(reviewed.tree, candidate.tree);
+  const verification = await verifyCandidate(
+    cwd,
+    candidate,
+    [
+      {
+        name: "writable",
+        command: 'test "$(cat src/new)" = added && rm src/new',
+      },
+      { name: "clean", command: "test -f src/new" },
+      {
+        name: "regression",
+        command:
+          'echo synthetic-secret >&2; test "$(cat src/fixture)" = pinned',
+      },
+      { name: "broken baseline", command: "false" },
+    ],
+    { redact: ["synthetic-secret"] },
+  );
+  assert.equal(verification.tree, candidate.tree);
+  assert.deepEqual(
+    verification.results.map(({ status }) => status),
+    ["passed", "passed", "candidate_failed", "baseline_failed"],
+  );
+  assert.equal(verification.passed, false);
+  assert.equal(verification.results[2].feedback, "[redacted]\n");
+  await assert.rejects(
+    reviewCandidate(cwd, { ...candidate, tree: "wrong" }, ":"),
+    /tree mismatch/,
+  );
+});
+
+test("rejects protected paths, binary changes, special files and oversized snapshots", async () => {
+  for (const [command, expected] of [
+    ["touch verification.sh", /Protected fixture path/],
+    ["ln -s fixture src/link", /Unsupported fixture path or mode/],
+    ["printf '\\000' > src/bin", /Binary fixture change/],
+    ["dd if=/dev/zero of=src/large bs=1024 count=1025", /exceeds its limits/],
+    ["chmod 777 src/fixture", /Unsupported fixture file mode/],
+    [":", /Empty or oversized fixture patch/],
+  ] as const)
+    await assert.rejects(sealCandidate(cwd, commit, command), expected);
+});
+
 test("the in-container deadline stops a sleeping fixture", async () => {
   const result = await runFixture({
     cwd,
@@ -170,6 +235,27 @@ test("the in-container deadline stops a sleeping fixture", async () => {
     seconds: 1,
   });
   assert.equal(result.outcome, "timeout");
+});
+
+test("an unavailable Docker endpoint is not reported as a check failure", async () => {
+  const moduleUrl = new URL("../../src/sandbox/local.js", import.meta.url).href;
+  const { stdout } = await exec(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { runFixture } from ${JSON.stringify(moduleUrl)}; console.log((await runFixture(${JSON.stringify({ cwd, commit, command: "false" })})).outcome);`,
+    ],
+    {
+      env: {
+        ...process.env,
+        DOCKER_CONTEXT: "",
+        DOCKER_HOST: `unix://${join(cwd, "missing-docker.sock")}`,
+      },
+      timeout: 15_000,
+    },
+  );
+  assert.equal(stdout.trim(), "infrastructure");
 });
 
 test("Docker removes the sandbox after the host runner is killed", async () => {
