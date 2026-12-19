@@ -2,8 +2,9 @@
 
 Autopilot will turn eligible issues into verified draft pull requests for human
 review. M0 provides the local development setup, first policy check, and
-database and queue foundation. M1 adds local signed webhook intake and a
-worker that stages deliveries. See [plan.md](plan.md) for progress.
+database and queue foundation. M1 takes signed GitHub deliveries through
+eligibility to a pending run and one issue acknowledgment. It does not
+execute repository code or publish PRs. See [plan.md](plan.md) for progress.
 
 ## Local setup
 
@@ -42,13 +43,14 @@ exit. It does not pull images or use credentials for external services.
 To migrate a persistent local development database instead:
 
 ```sh
+test -f .env || cp .env.example .env
 docker compose up -d --wait postgres
-export DATABASE_URL="postgresql://autopilot:local-dev-only@$(docker compose port postgres 5432)/autopilot"
-pnpm db:migrate
+printf 'DATABASE_URL=postgresql://autopilot:local-dev-only@%s/autopilot\n' "$(docker compose port postgres 5432)"
 ```
 
-`DATABASE_URL` points the migration runner at PostgreSQL. The URL above is
-only for local development; keep any real credentials out of Git. Use
+Copy the printed line into `.env`, replacing the blank `DATABASE_URL`, then
+run `pnpm db:migrate`. Refresh the URL if Compose assigns a new port. Keep
+`.env` local and ignored; update the tracked `.env.example` when adding settings. Use
 `pnpm db:rollback` to undo the latest migration (the initial down migration
 drops the `runs` table and its data). Use `docker compose down` to stop the
 local database without deleting its volume.
@@ -65,24 +67,38 @@ via its `db.executeSql` adapter. The transaction commits both writes, or
 rolls both back if enqueueing fails or later work throws. The queue payload
 contains only the run ID.
 
-## Local webhook intake
+## GitHub webhook intake
 
-After migrating the local database, run these commands in two shells with
-the same local `DATABASE_URL`:
+`pnpm test:integration` exercises this workflow locally with signed synthetic
+fixtures and a fake GitHub adapter. No GitHub credentials or writes are needed.
 
-```sh
-pnpm build
-GITHUB_WEBHOOK_SECRET=synthetic-local-secret pnpm start:api
-```
+For an explicitly authorized development installation, configure a GitHub App
+with **Metadata: read**, **Issues: read/write**, and **Contents: read** only.
+Subscribe to installation, installation repositories, issues, and issue comment
+events. Do not grant Contents or Pull Requests write access. The M1 worker
+requests repository-scoped tokens for metadata and issues only.
 
-```sh
-pnpm start:worker
-```
+After `pnpm build` and `pnpm db:migrate`, fill in `.env` and run the two entry
+points. Both load `.env` automatically; exported variables take precedence.
+For the private key, put the PEM inside quotes with its line breaks intact:
 
-The API accepts JSON at `POST http://127.0.0.1:3000/webhooks/github`. The
-example secret is for synthetic local requests only. Issue and comment
-deliveries require an enabled installation and repository already mapped to
-a workspace in PostgreSQL; webhook data cannot enable either. The integration
-suite seeds synthetic scope and signs its own requests. No GitHub credentials
-are needed. The worker stages deliveries but does not create runs or post
-comments yet.
+| Command             | Environment variables                                                                           |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| `pnpm start:api`    | `DATABASE_URL`, `GITHUB_WEBHOOK_SECRET`                                                         |
+| `pnpm start:worker` | `DATABASE_URL`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (PEM), `GITHUB_BOT_USER_ID` (numeric) |
+
+The API listens on loopback at `POST http://127.0.0.1:3000/webhooks/github`.
+Use an authorized HTTPS ingress for an actual App, and never commit secrets.
+Enable the installation and repository in the local scope tables only after
+onboarding. Webhooks can disable scope but never grant or restore it.
+
+A `bug` issue opened by a current writer or admin, an `autopilot` label
+applied by one, or their exact `@autopilot fix` issue comment can create one
+pending run. The worker re-reads current GitHub facts and ignores bots and PR
+comments. Closing an issue or revoking scope cancels pending work. M1 stops at
+persisting the pending run and acknowledging it; there is no coding dispatch.
+
+The worker recovers the acknowledgment by checking the bot author and stable
+marker, then uses the same comment ID for edits. If creation was attempted but
+no matching comment can be found, it stops rather than risks a duplicate.
+Check the issue and persisted intent before manually reconciling.

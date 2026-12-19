@@ -1,10 +1,10 @@
 # Autopilot — implementation plan and project record
 
-**Status: M1 in progress.** The local foundation and signed webhook intake are verified. The worker stages deliveries only; it does not authorize runs or write to GitHub. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
+**Status: M1 complete; next is M2.** Signed webhook intake, pending-run eligibility, revocation, and acknowledgment recovery are verified locally with PostgreSQL and a fake GitHub adapter. No coding execution or PR publishing is wired. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
 
 ## 1. Start here on every task
 
-Build a standalone service that notices eligible issues, investigates them and opens **verified draft pull requests** for human review. It must also know when to stop and explain why. GitHub is the first interface, not the scheduler. Pi is a possible engine, not the product. No runtime dependency on `pi-autofix`, GitHub Actions or this document’s original location.
+Build a standalone service that notices eligible issues, investigates them and opens **verified draft pull requests** for human review. It must also know when to stop and explain why. GitHub is the first interface, not the scheduler. Pi SDK is the default agent harness, not the workflow orchestrator. No runtime dependency on `pi-autofix`, GitHub Actions or this document’s original location.
 
 **First working example:** A maintainer reports that refreshing a cart applies a coupon twice. The bot acknowledges once, demonstrates the incorrect total where practical, changes the smallest relevant code and adds a regression test. A fresh reviewer and a clean verifier evaluate exactly those changes. If either finds a problem, the bot repairs the candidate within budget. The result is one draft PR or one clear explanation of what prevented it. A restart at any point must not produce another PR.
 
@@ -20,11 +20,11 @@ Build a standalone service that notices eligible issues, investigates them and o
 
 | Field | Current value |
 |---|---|
-| Current milestone | M1 — signed issue to durable acknowledgment |
-| Next change | Check current actor permissions, implement eligibility and revocation rules, and prevent stale or unauthorized dispatch. |
-| Completed gates | M0 — local foundation. |
-| Blockers | None for offline M1 work. Live integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: all four offline checks and the disposable PostgreSQL integration suite passed with signed synthetic webhook fixtures. |
+| Current milestone | M2 — complete offline workflow before real agents (not started) |
+| Next change | Persist frozen runs, task leases, artifacts, immutable candidates, and typed terminal reasons. |
+| Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline). |
+| Blockers | None for offline M2 work. Live integration requires an authorized test installation later. |
+| Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, and 10 PostgreSQL integration tests passed. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
@@ -32,6 +32,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M0 · 2026-12-19 · `pnpm install --offline --frozen-lockfile` (warm store), `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · fresh copy passed; PostgreSQL 18.7 applied, reversed and reapplied the SQL migration, and verified that a run and its pg-boss job commit or roll back together. Removing the transaction adapter made both integration tests fail; disposable volumes were removed · worker recovery and workflow wiring are later gates.
 
 - M1 item 1 · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · verifies signature on exact bytes, input rejection, scope isolation, concurrent deduplication, retry after enqueue failure, and idempotent staging · current GitHub permissions, lifecycle decisions and acknowledgment remain unverified.
+
+- M1 · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · signed synthetic replays against PostgreSQL and a fake GitHub adapter verified one pending run and one comment, lost-response recovery, no blind recreate, current eligibility, bot/PR exclusion, and closure or revocation fencing · live GitHub App interoperability and executing pending runs remain unverified.
 
 ## 2. Architecture and design decisions
 
@@ -92,7 +94,7 @@ entrypoints ───► workflow handlers ───► domain + policy
 |---|---|
 | Modular monolith | One TypeScript codebase. API and worker entry points can run separately. Begin with one general worker pool, not a service per role. |
 | Durable, predefined workflow | Application code chooses transitions. PostgreSQL stores truth; pg-boss delivers work at least once. No agent decides its own permissions, budget, retries or publication. |
-| Replaceable execution | Start with deterministic fixtures, then one real coding engine. Independent review means a fresh session with read-only access, not necessarily a different vendor. |
+| Replaceable execution | Start with deterministic fixtures, then embed the Pi TypeScript SDK (`@earendil-works/pi-coding-agent`) directly. Do not shell out to the Pi CLI or rebuild its agent loop. Independent review means a fresh session with read-only access, not necessarily a different vendor. |
 | Immutable candidates | Review, verification, repair history and publication refer to a specific base and exact proposed tree. Never transfer approval to edited or rebased code. |
 | Human control | Draft only. No merge, approval, deployment, automatic ready-for-review or silent fallback to a normal PR. |
 | Local first | Node.js LTS, strict TypeScript, pnpm, ESLint, Prettier, Node test runner, PostgreSQL and Docker Compose. Pin compatible versions at setup. Fastify, Octokit, Zod, pg, pg-boss and Pino enter when needed. |
@@ -151,6 +153,23 @@ Pinned base + issue + policy
 ```
 
 The implementer is the only writer of a proposed change. The reviewer inspects a read-only materialization; the verifier can write build outputs only in its own disposable copy. Neither gate edits the sealed artifact. The publisher materializes the approved tree, never a worker’s dirty checkout. Parallelism starts with independent checks, not competing edits.
+
+#### Pi SDK integration — `src/engines/pi/` (M4–M5)
+
+```text
+Autopilot worker → role-specific Pi adapter → createAgentSession() → session.prompt()
+                       ↑                           ↓
+              validated result              scoped model and tools
+```
+
+Autopilot decides **when** to start an agent, selects the role, model, tool permissions and budget, and provides a frozen task snapshot. Pi handles model calls, conversation context, tool dispatch and the agent loop. Keep Pi imports, session lifecycle and event conversion inside the adapter. Return domain evidence and usage, never a live session. Persist completed outputs independently of Pi conversation history.
+
+- Investigation and implementation may share a session within the same authorized task. Only implementation may change the candidate. Start a new session when permissions change unless the boundary can be enforced safely.
+- Review always uses a fresh session with no implementation history and a read-only snapshot. Verification never uses Pi or model credentials.
+- Explicitly configure trusted resources and tools. Disable automatic loading of untrusted project extensions, settings, skills and instructions. Route file and command tools to the task sandbox, never the worker host. Keep provider credentials out of repository commands.
+- Forward cancellation and deadlines, collect bounded usage and status events, and dispose of sessions on every exit. The workflow owns durable retries, gate decisions and publication. Switching model providers supported by Pi does not require a new engine adapter.
+
+**Harness and model are separate choices.** Ship Pi first. Select a compatible model at configuration time before the first live run; do not hard-code a vendor in workflow logic. In the ultimate version, support three native harnesses: Pi SDK, Anthropic Claude Agent SDK and OpenAI Codex SDK. Claude or OpenAI models used through Pi alone do not count as native SDK support. Keep each SDK behind its own adapter and select the harness and compatible model per role. Reject unsupported combinations before starting paid work; never silently switch providers.
 
 ### 2.7 Evolution — what changes at scale
 
@@ -260,8 +279,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 ### M1 — Signed issue to durable acknowledgment
 
 - [x] Add API and worker entry points. Normalize GitHub installation, issue and comment events. Verify signatures, reject invalid input, deduplicate deliveries and persist authorized scope.
-- [ ] Implement trusted defaults, current permission checks, `issues.opened`, authorized labels, `@autopilot fix`, closure and installation/repository removal. Ignore bot loops and PR comments masquerading as issue commands.
-- [ ] Maintain one recoverable status comment. Test using recorded synthetic payloads and a fake GitHub adapter. Document development App permissions: metadata read, issues read/write, contents read initially; defer publishing rights.
+- [x] Implement trusted defaults, current permission checks, `issues.opened`, authorized labels, `@autopilot fix`, closure and installation/repository removal. Ignore bot loops and PR comments masquerading as issue commands.
+- [x] Maintain one recoverable status comment. Test using synthetic payload fixtures and a fake GitHub adapter. Document development App permissions: metadata read, issues read/write, contents read initially; defer publishing rights.
 
 **Exit:** replay duplicate and reordered signed fixtures. One eligible issue yields one pending run and acknowledgment. Invalid, disabled or unauthorized input starts nothing. Closure or removal prevents dispatch. No model calls.
 
@@ -283,7 +302,7 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M4 — Real investigation and coding, publication disabled
 
-- [ ] Choose one engine using tool isolation, cancellation, structured output, cost reporting and licensing as criteria. Record the decision. Keep fixture and real adapters behind the same application contract.
+- [ ] Pin a compatible `@earendil-works/pi-coding-agent` release and implement the Pi SDK adapter described in §2.6 behind the same application contract as the fixture engine. Test resource isolation, tool scope, cancellation, session cleanup and usage reporting before enabling paid calls.
 - [ ] Implement scoped model access, budget reservation/reconciliation, investigation evidence, focused tests, patch extraction and cancellation. No external publication credentials.
 - [ ] Run an authorized historical bug against its pre-fix snapshot. Exclude the human patch, future history and hidden acceptance checks from model context.
 
@@ -291,7 +310,7 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M5 — Independent review and bounded repair
 
-- [ ] Add a fresh reviewer session, validate its structured report, derive blockers in code and run alongside the real verifier. Do not hand the reviewer the proposed rationale as ground truth.
+- [ ] Add a fresh read-only Pi reviewer session, prove it cannot access implementation history or edit the candidate, validate its structured report, derive blockers in code and run alongside the real verifier. Do not hand the reviewer the proposed rationale as ground truth.
 - [ ] Connect repair to the previous candidate and bounded feedback. Test malformed output, missing evidence, repeated patches, baseline failures, mixed candidates and three-attempt exhaustion.
 - [ ] Generate a safe human summary for success, waiting and failure. Show what was not checked. Retain detailed evidence privately.
 
@@ -325,14 +344,16 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 ### M9 — v1.0: multi-repository platform
 
 - [ ] Onboard multiple repositories and workspaces independently with quotas, access isolation, per-repository policies, versioned configuration and audit trails. Prove no head-of-line blocking from a single noisy repository.
-- [ ] Qualify another coding or review engine using contract tests and the benchmark. Add a second external issue source when needed; map its issue to an explicitly authorized code repository. Do not assume the issue tracker owns the Git host.
+- [ ] Qualify the first native alternative to Pi (Claude Agent SDK or OpenAI Codex SDK) using shared contract tests and the M8 benchmark. Keep Pi as the default. Add a second external issue source when needed; map its issue to an explicitly authorized code repository. Do not assume the issue tracker owns the Git host.
 - [ ] Package documented local, self-hosted and managed deployment profiles as demand warrants. For customer runners, use outbound authenticated claims, scoped identities, revocation, capability checks and an explicit data-export policy. Never trust a runner from another workspace to verify a candidate.
 
 **Exit:** demonstrate concurrent isolated repositories, an engine swap without workflow changes, and recovery during an upgrade. Each advertised deployment or integration passes the same end-to-end safety suite. Record unsupported profiles explicitly.
 
 ### M10 — Ultimate state: coordinated engineering across repositories
 
-These are conditional delivery tracks, not prerequisites for v1.0. Require an observed need and a comparison against the simpler workflow before enabling each.
+- [ ] Complete native support for Pi SDK, Claude Agent SDK and OpenAI Codex SDK. Prove each can implement and independently review the same fixture under identical sandbox, cancellation, budget and evidence rules. Run an authorized live check per harness and a mixed-harness implementation/review run. Record compatible model configurations and measured limitations. No workflow changes should be required to switch harnesses.
+
+The remaining items are conditional delivery tracks, not prerequisites for v1.0. Require an observed need and a comparison against the simpler workflow before enabling each.
 
 | Trigger | Capability to build | Proof required |
 |---|---|---|

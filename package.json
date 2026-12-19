@@ -9,8 +9,8 @@
   },
   "scripts": {
     "build": "tsc",
-    "start:api": "node dist/src/bin/api.js",
-    "start:worker": "node dist/src/bin/worker.js",
+    "start:api": "node --env-file-if-exists=.env dist/src/bin/api.js",
+    "start:worker": "node --env-file-if-exists=.env dist/src/bin/worker.js",
     "lint": "eslint .",
     "test": "pnpm build && node --test \"dist/test/**/*.test.js\"",
     "format:check": "prettier --check .",
@@ -28,6 +28,8 @@
     "typescript-eslint": "8.76.0"
   },
   "dependencies": {
+    "@octokit/auth-app": "8.3.1",
+    "@octokit/rest": "22.0.1",
     "fastify": "5.12.10",
     "node-pg-migrate": "9.0.1",
     "pg": "8.23.1",

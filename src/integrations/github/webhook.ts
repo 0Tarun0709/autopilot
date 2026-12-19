@@ -15,9 +15,12 @@ const issueScope = scope.extend({
     pull_request: z.object({}).optional(),
   }),
 });
-const issue = issueScope.extend({
-  action: z.enum(["opened", "labeled", "closed"]),
-});
+const issue = issueScope
+  .extend({
+    action: z.enum(["opened", "labeled", "closed"]),
+    label: z.object({ name: z.string().max(100) }).optional(),
+  })
+  .refine((event) => event.action !== "labeled" || event.label !== undefined);
 const comment = issueScope.extend({
   action: z.literal("created"),
   comment: z.object({ id }),
@@ -83,6 +86,7 @@ export function normalizeWebhook(type: string, payload: unknown) {
       issueNumber: event.issue.number,
       pullRequest: event.issue.pull_request !== undefined,
       ...("comment" in event ? { commentId: event.comment.id } : {}),
+      ...("label" in event && event.label ? { label: event.label.name } : {}),
     };
   }
   if (type === "installation") {

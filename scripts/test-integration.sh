@@ -27,9 +27,10 @@ compose up --detach --wait --wait-timeout 90 --pull never
 address=$(compose port postgres 5432)
 export DATABASE_URL="postgresql://autopilot:local-dev-only@$address/autopilot"
 pnpm db:migrate
-# Verify both reversible migrations before exercising the freshly reapplied schema.
-pnpm db:rollback
-pnpm db:rollback
+# Verify reversible migrations before exercising the freshly reapplied schema.
+for migration in migrations/*.sql; do
+  pnpm db:rollback
+done
 tables=$(compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 \
   -U autopilot -d autopilot -c "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'pgmigrations'")
 if [ -n "$tables" ]; then

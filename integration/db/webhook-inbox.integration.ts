@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 import { PgBoss } from "pg-boss";
 import { buildApi } from "../../src/api.js";
@@ -11,7 +10,6 @@ import {
   deliveryQueue,
   stageDelivery,
 } from "../../src/db/webhook-inbox.js";
-import { startInboxWorker } from "../../src/worker.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(
@@ -111,12 +109,8 @@ test(
       [{ deliveryId: id }],
     );
 
-    await startInboxWorker(boss, pool);
-    let row = await readDelivery(id);
-    for (let attempts = 0; !row?.staged_at && attempts < 100; attempts++) {
-      await sleep(50);
-      row = await readDelivery(id);
-    }
+    await stageDelivery(pool, id);
+    const row = await readDelivery(id);
     assert.ok(row?.staged_at);
     await stageDelivery(pool, id);
     assert.deepEqual(await readDelivery(id), row);
