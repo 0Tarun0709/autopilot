@@ -20,11 +20,11 @@ Build a standalone service that notices eligible issues, investigates them and o
 
 | Field | Current value |
 |---|---|
-| Current milestone | M4 — real investigation and coding, publication disabled (not started) |
-| Next change | Select a local tool-capable model and compatible Pi SDK release for the $0 path, with remote publication disabled. |
+| Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
+| Next change | Extend the Pi probe into sandbox-backed investigation and implementation. Keep hosted providers explicitly opt-in and publication disabled. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
 | Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: real Linux guest reboot cleanup and all 8 sandbox tests passed on Docker Engine 29.1.3. |
+| Last verified | 2026-12-19: Pi 1.10.0 used the configured loopback model to read a pinned Docker fixture; offline quota, unavailable inference and cancellation checks passed. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
@@ -46,6 +46,10 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M3 reboot harness · `sh -n scripts/test-sandbox-reboot.sh` and `pnpm test:sandbox` passed; the reboot script refused to run on macOS as intended. A real reboot on an isolated Linux Docker Engine host is still required; no reboot gate passed.
 
 - M3 · 2026-12-19 · `scripts/test-sandbox-reboot.sh prepare` and `verify` on a disposable Lima Ubuntu 24.04.5 Linux guest with Docker Engine 29.1.3 · the same engine returned after a new guest boot, 5 seconds after fixture start (30-second fixture deadline); the recorded container was absent and all 8 sandbox tests passed · trusted fixtures only; production isolation is not established.
+
+- M4 local model preflight · 2026-12-19 · cached `llama3.2:3b` through Ollama 0.40.17 on a 32 GiB Intel Mac returned `report_fixture({ value: "coupon" })` via loopback `/api/chat` with cloud disabled (162 prompt tokens, 13 output tokens, 7.8 seconds total). Candidate model uses the [Llama 3.2 Community License](https://www.llama.com/llama3_2/license/); this is not a minimum hardware measurement. Pi SDK 1.10.0 declares Node >=22.19.0 and is a candidate for the pinned Node 26 toolchain. This probe did not run Pi, execute a tool, or verify fallback behavior; no M4 gate passed.
+
+- M4 Pi fixture probe · 2026-12-19 · `pnpm test` plus the opt-in local Pi fixture test · Pi 1.10.0, Ollama 0.40.17 and cached Llama 3.2 3B on the 32 GiB Intel Mac read the exact pinned Docker file in two requests (281 input, 73 output tokens; 16.1 seconds). A zero quota reached no upstream; a 503 and cancellation stopped without a fixture result. This proves the no-fee fixture tool path, not live investigation or coding. OpenAI and Anthropic are intended hosted providers; their environment settings do not enable them and no paid fallback is allowed. Strict project checking remains enabled; third-party declaration checking is skipped for the pinned SDK's generated NodeNext declaration incompatibilities.
 
 ## 2. Architecture and design decisions
 

@@ -149,3 +149,24 @@ The script does not reboot the host. It rejects a different daemon, an
 unchanged boot ID, or a reboot too slow to distinguish cleanup from fixture
 timeout. Verification also runs `pnpm test:sandbox`. Use a fresh state path
 for each trial. Never run this on a shared daemon.
+
+## Local Pi fixture probe
+
+Set `AUTOPILOT_LOCAL_PROVIDER`, `AUTOPILOT_LOCAL_MODEL`, and
+`AUTOPILOT_LOCAL_PORT` in `.env` (see `.env.example`). `AUTOPILOT_LOCAL_API_KEY`
+is optional for an authenticated local endpoint. With the model cached, start
+Ollama on loopback with cloud disabled and run the opt-in test:
+
+```sh
+# In a separate terminal; use the port configured in .env.
+OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1 ollama serve
+```
+
+```sh
+pnpm build
+AUTOPILOT_TEST_LOCAL_PI=1 node --env-file=.env --test dist/test/engines/pi/local-fixture.test.js
+```
+
+This probe can read one pinned synthetic file in Docker; it cannot edit code
+or publish. The OpenAI and Anthropic settings are reserved for future hosted
+support. Credentials alone do not authorize paid calls or provider fallback.
