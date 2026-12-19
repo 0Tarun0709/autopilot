@@ -2,6 +2,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
+import type { ReadOnlyFixtureRunner } from "./fixture-runner.js";
 import { archive, snapshot } from "./snapshot.js";
 
 export const fixtureImage =
@@ -9,6 +10,7 @@ export const fixtureImage =
 const exec = promisify(execFile);
 const maxOutput = 16 * 1024;
 type Options = { signal?: AbortSignal; seconds?: number };
+type Mode = "write" | "review" | "capture";
 
 /** Runs an operator command against a pinned fixture commit. */
 export async function runFixture({
@@ -16,20 +18,25 @@ export async function runFixture({
   commit,
   command,
   ...options
-}: Options & { cwd: string; commit: string; command: string }) {
+}: Options & {
+  cwd: string;
+  commit: string;
+  command: string;
+  mode?: Exclude<Mode, "capture">;
+}) {
   options.signal?.throwIfAborted();
   return runArchive(archive(await snapshot(cwd, commit)), command, options);
 }
+
+/** Runs a pinned fixture with a read-only source tree using Docker. */
+export const runReadOnlyDockerFixture: ReadOnlyFixtureRunner = (input) =>
+  runFixture({ ...input, mode: "review" });
 
 /** Executes a platform-created archive; readers cannot modify the root-owned source tree. */
 export async function runArchive(
   input: Buffer,
   command: string,
-  {
-    signal,
-    seconds = 5,
-    mode = "write",
-  }: Options & { mode?: "write" | "review" | "capture" } = {},
+  { signal, seconds = 5, mode = "write" }: Options & { mode?: Mode } = {},
 ) {
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 30)
     throw new Error("Invalid fixture deadline");
@@ -122,7 +129,7 @@ export async function runArchive(
       proc.once("error", () => resolve(null));
       proc.once("close", resolve);
     });
-    const outcome =
+    const outcome: Awaited<ReturnType<ReadOnlyFixtureRunner>>["outcome"] =
       stopped ??
       (code === 143
         ? "timeout"
