@@ -61,6 +61,7 @@ test("only a reserved request reaches the configured upstream", async () => {
           model: "fixture",
           messages: payload.messages,
           stream: true,
+          stream_options: { include_usage: true },
           max_tokens: 512,
           temperature: 0,
         },

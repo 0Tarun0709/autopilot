@@ -37,11 +37,13 @@ export async function createIsolatedSession({
   modelRuntime,
   guidance,
   tools,
+  codexFetch,
 }: ModelOptions & {
   cwd: string;
   agentDir: string;
   guidance: string;
   tools: Tools;
+  codexFetch?: typeof fetch;
 }) {
   const names = tools.map(({ name }) => name).sort();
   if (
@@ -62,6 +64,7 @@ export async function createIsolatedSession({
     settingsManager: SettingsManager.inMemory({
       compaction: { enabled: false },
       retry: { enabled: false },
+      cacheWarming: "off",
     }),
     resourceLoader: isolatedRoleResources(guidance),
     noTools: "builtin",
@@ -74,6 +77,25 @@ export async function createIsolatedSession({
     session.dispose();
     throw new Error("Unexpected Pi tool configuration");
   }
+  // Use the native Pi OAuth adapter but force every Codex request through the fenced HTTP transport.
+  if (codexFetch) {
+    session.agent.streamFunction = (requested, context, options) => {
+      if (
+        requested !== model &&
+        (requested.provider !== model.provider ||
+          requested.id !== model.id ||
+          requested.api !== model.api)
+      )
+        throw new Error("Unexpected Codex model route");
+      return modelRuntime.streamSimple(model, context, {
+        ...options,
+        apiKey: undefined,
+        fetch: codexFetch,
+        transport: "sse",
+        maxRetries: 0,
+      });
+    };
+  }
   return session;
 }
 
@@ -85,6 +107,7 @@ export async function createEngineeringSession(
     role: EngineeringRole;
     guidanceDigest: string;
     tools: Tools;
+    codexFetch?: typeof fetch;
   },
 ) {
   const allowlist =

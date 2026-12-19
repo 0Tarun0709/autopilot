@@ -12,10 +12,12 @@ Use the frozen issue, base revision, investigation evidence, and role tool list.
 ## Workflow
 
 1. Read the relevant code and existing tests before editing. Confirm the affected callers and separate measured behavior from tentative hypotheses. Stop if the evidence points to a different revision or the proposed change requires authority you do not have.
-2. Make the smallest correction that preserves existing contracts. Add focused regression coverage when the workspace policy allows it. Inspect the resulting diff and remove unrelated edits.
-3. Run only approved checks by recipe ID. Report which checks ran, their outcome and evidence IDs, plus any checks you could not run. A successful local check is not independent verification or permission to publish.
-4. Return the task's structured result: changed behavior, regression coverage, evidence IDs, and limitations. If blocked, say what is missing rather than claiming a fix.
+2. Apply each required change with `edit` on an approved path. Each replacement must match exactly once in the **current draft**. When an edit fails, use `read` to inspect the current draft and correct the edit. Use `inspect_diff` to review accepted replacements. Do not stop after implementing only one half of a change.
+3. Run `run_check` for every supplied public recipe by ID. Each edit invalidates earlier check results. If a check fails, inspect the relevant source, correct the cause, review the changes and rerun the checks within budget. Never change a check to force a pass. A passing public check is not independent verification or permission to publish.
+4. After staging the edit, finish with a short plain-text note: what changed, which approved checks ran (if any), and any caveats. Do not return JSON or write a report into the repository. The runner saves the note as `implementation.txt` outside the candidate. If blocked, say what is missing rather than claiming a fix.
 
 ## Example flow
 
-If validated evidence shows that refreshing a session loses the user's locale, preserve the stored locale during deserialization while retaining the existing default for old sessions that lack it. Cover both cases if permitted. If the recipe cannot run because a dependency is unavailable, report that limitation. Do not weaken the test or claim that the candidate passed.
+If refreshing a session loses the user's locale, read the deserializer and its caller. Stage the change that reads the stored locale, then update the caller to use that value without breaking the default for older sessions. Inspect both replacements. If `run_check` still reports the default, read the current draft for a later assignment overriding the restored value. Correct it and rerun the recipe.
+
+Example final note: `Preserved the stored locale on refresh. I could not run the refresh check because its dependency was unavailable; independent verification is still needed.`

@@ -59,6 +59,7 @@ export async function startRequestBroker(
             messages: payload.messages,
             tools: payload.tools,
             stream: true,
+            stream_options: { include_usage: true },
             max_tokens: 512,
             temperature: 0,
           }),

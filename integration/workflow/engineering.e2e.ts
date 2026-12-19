@@ -40,8 +40,13 @@ function call(name: string, args: object, id: string) {
 }
 
 /** Builds one synthetic final response. */
-function answer(value: object) {
-  return { delta: { content: JSON.stringify(value) }, finish_reason: "stop" };
+function answer(value: object | string) {
+  return {
+    delta: {
+      content: typeof value === "string" ? value : JSON.stringify(value),
+    },
+    finish_reason: "stop",
+  };
 }
 
 test("validates task evidence before a fresh implementer seals the locale fix", async () => {
@@ -56,17 +61,43 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
     hypotheses: [],
     unknowns: [],
   };
+  const note =
+    "Preserved the selected locale. Independent checks still pending.";
   const replies = [
     answer({ ...report, evidenceIds: ["e8"] }),
     call("run_reproduction", { recipe: "refresh" }, "call_repro"),
-    answer(report),
+    answer("The selected locale fr was reset to en on refresh."),
     call("read", { path: "src/locale.sh" }, "call_read"),
     call(
       "edit",
-      { path: "src/locale.sh", before: "echo en", after: 'echo "$1"' },
+      {
+        path: "src/locale.sh",
+        before: "echo en",
+        after: 'locale="$1"\necho en',
+      },
       "call_edit",
     ),
-    answer({ changed: "Preserves the selected locale", limitations: [] }),
+    call("inspect_diff", {}, "call_diff"),
+    call("run_check", { recipe: "refresh" }, "call_check"),
+    call(
+      "edit",
+      { path: "src/locale.sh", before: "echo en", after: 'echo "$locale"' },
+      "call_finish",
+    ),
+    call("run_check", { recipe: "refresh" }, "call_recheck"),
+    answer(`${note}\n${"x".repeat(4500)}`),
+    call("run_reproduction", { recipe: "refresh" }, "call_again"),
+    answer("Locale still resets."),
+    call(
+      "edit",
+      {
+        path: "src/locale.sh",
+        before: "echo en",
+        after: 'locale="$1"\necho en',
+      },
+      "call_incomplete",
+    ),
+    answer("Done."),
   ];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -157,7 +188,6 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
         await enableEngineering(pool, key, {
           backend,
           guidance,
-          requestBudget: 6,
         }),
       );
       return key;
@@ -168,7 +198,10 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
         commit,
         issue: "Refreshing a session resets the selected locale.",
         allowedPaths: ["src/locale.sh"],
-        recipes: { refresh: "sh src/locale.sh fr" },
+        recipes: {
+          refresh:
+            'actual=$(sh src/locale.sh fr); echo "$actual"; test "$actual" = fr',
+        },
       },
       backend,
       model: { provider: "fixture", model: "fixture", port: addr.port },
@@ -195,6 +228,7 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
       requests_used: number;
       result: {
         candidate: SealedCandidate;
+        summary: string;
         evidence: { output: string }[];
         usage: {
           investigate: { input: number };
@@ -206,8 +240,12 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
       [key.runId],
     );
     const { result } = row;
-    assert.equal(row.requests_used, 5);
+    assert.equal(row.requests_used, 9);
     assert.equal(result.evidence[0]?.output, "en\n");
+    assert.equal(
+      result.summary,
+      `${note}\n${"x".repeat(1024 - note.length - 1)}`,
+    );
     assert.ok(
       result.usage.investigate.input > 0 && result.usage.implement.output > 0,
     );
@@ -219,9 +257,20 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
       { role: "implement" },
       { role: "investigate" },
     ]);
+    const incomplete = await setup(3);
+    await assert.rejects(
+      runEngineeringFixture(pool, incomplete, options),
+      /failed an approved check/,
+    );
+    const rejected = await pool.query(
+      "SELECT result FROM engineering_dispatch WHERE run_id=$1",
+      [incomplete.runId],
+    );
+    assert.equal(rejected.rows[0].result, null);
     assert.equal(requests.length, replies.length);
     assert.doesNotMatch(requests[3], /call_repro/);
     assert.match(requests[3], /Validated investigation data/);
+    assert.match(requests[3], /implementation\.txt/);
     const verified = await verifyCandidate(cwd, result.candidate, [
       {
         name: "keeps selected locale",

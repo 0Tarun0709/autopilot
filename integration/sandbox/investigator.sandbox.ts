@@ -91,19 +91,21 @@ test("investigation reads the pinned locale fixture and records only bounded obs
         reproduce.execute("unused", { recipe: "not-approved" }),
         /Unknown reproduction recipe/,
       );
-    await assert.rejects(
-      read.execute("9", { path: "src/locale" }),
-      /quota exhausted/,
+    assert.equal(
+      (await read.execute("9", { path: "src/locale" })).details.id,
+      "e9",
     );
     controller.abort();
     await assert.rejects(read.execute("10", { path: "src/locale" }), {
       name: "AbortError",
     });
-    assert.equal(observations().length, 4);
+    assert.equal(observations().length, 5);
     const implementation = {
       cwd,
       commit,
       sealEdit: backend.sealEdit,
+      runReadOnly: backend.runReadOnly,
+      recipes: { refresh: 'test "$(cat src/locale)" = fr' },
       allowedPaths: ["src/locale"],
     };
     const canceled = implementerEdit({
@@ -143,8 +145,26 @@ test("investigation reads the pinned locale fixture and records only bounded obs
     await edit.tool.execute("valid", {
       path: "src/locale",
       before: "en\n",
-      after: "fr\n",
+      after: "intermediate\n",
     });
+    const [readDraft, , diff, check] = edit.tools;
+    assert.equal(
+      (await readDraft.execute("read", { path: "src/locale" })).details.output,
+      "intermediate\n",
+    );
+    assert.match(
+      (await diff.execute("diff", {})).details.output,
+      /intermediate/,
+    );
+    await assert.rejects(
+      check.execute("deny", { recipe: "arbitrary" }),
+      /approved check/,
+    );
+    assert.equal(
+      (await check.execute("check", { recipe: "refresh" })).details.outcome,
+      "failed",
+    );
+    await assert.rejects(edit.seal(), /failed an approved check/);
     assert.equal(await readFile(locale, "utf8"), "dirty\n");
     await assert.rejects(
       edit.tool.execute("duplicate", {
@@ -152,7 +172,18 @@ test("investigation reads the pinned locale fixture and records only bounded obs
         before: "en",
         after: "de",
       }),
-      /quota exhausted/,
+      /matching replacement/,
+    );
+    await assert.rejects(edit.seal(), /unresolved rejection/);
+    assert.equal(edit.observations().at(-1)?.outcome, "rejected");
+    await edit.tool.execute("complete", {
+      path: "src/locale",
+      before: "intermediate",
+      after: "fr",
+    });
+    assert.equal(
+      (await check.execute("verify", { recipe: "refresh" })).details.outcome,
+      "passed",
     );
     const candidate = await edit.seal();
     await assert.rejects(edit.seal(), /No unsealed fixture edit/);

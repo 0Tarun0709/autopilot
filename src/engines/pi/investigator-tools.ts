@@ -30,12 +30,10 @@ export function investigatorTools({
     output: string;
   }>[] = [];
   let attempts = 0;
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-
-  /** Charges every attempt, including rejected input, against the task's tool budget. */
+  /** Assign monotonic evidence IDs while the parent run remains live. */
   function begin() {
-    deadline.throwIfAborted();
-    if (++attempts > 8) throw new Error("Investigator tool quota exhausted");
+    signal.throwIfAborted();
+    attempts++;
   }
 
   /** Runs a fixed command in a fresh copy; never presents truncated output as evidence. */
@@ -49,7 +47,7 @@ export function investigatorTools({
       cwd,
       commit,
       command,
-      signal: deadline,
+      signal,
     });
     const outcome =
       result.outcome === "exited"
@@ -80,21 +78,50 @@ export function investigatorTools({
       {
         name: "read",
         label: "Read pinned source",
-        description: "Read a relative file path from the pinned fixture.",
+        description:
+          "Read a pinned file or an inclusive range of up to 80 lines (1-based).",
         parameters: Type.Object(
-          { path: Type.String({ maxLength: 100 }) },
+          {
+            path: Type.String({ maxLength: 100 }),
+            first: Type.Optional(Type.Integer({ minimum: 1, maximum: 100000 })),
+            last: Type.Optional(Type.Integer({ minimum: 1, maximum: 100000 })),
+          },
           { additionalProperties: false },
         ),
         /** Accepts only portable repository-relative paths. */
-        async execute(_id: string, { path }: { path: string }) {
+        async execute(
+          _id: string,
+          {
+            path,
+            first,
+            last,
+          }: { path: string; first?: number; last?: number },
+        ) {
           begin();
           if (typeof path !== "string")
             throw new Error("Expected a relative fixture path");
           validatePath(path);
+          if (first === undefined && last === undefined)
+            return observe(
+              "read",
+              path,
+              `test -f './${path}' && cat './${path}'`,
+            );
+          if (
+            first === undefined ||
+            last === undefined ||
+            !Number.isInteger(first) ||
+            !Number.isInteger(last) ||
+            first < 1 ||
+            last > 100000 ||
+            last < first ||
+            last - first >= 80
+          )
+            throw new Error("Invalid fixture line range");
           return observe(
             "read",
-            path,
-            `test -f './${path}' && cat './${path}'`,
+            `${path}:${first}-${last}`,
+            `test -f './${path}' && sed -n '${first},${last}p' './${path}'`,
           );
         },
       },

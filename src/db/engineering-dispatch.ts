@@ -8,7 +8,7 @@ type Backend = { provider: string; image: string };
 type Pin = {
   backend: Backend;
   guidance: { investigate: string; implement: string };
-  requestBudget: number;
+  requestBudget?: number;
 };
 
 /** Opts an actionable, frozen run into engineering without enabling publication. */
@@ -28,7 +28,7 @@ export function enableEngineering(pool: Pool, key: RunKey, pin: Pin) {
         pin.backend.image,
         pin.guidance.investigate,
         pin.guidance.implement,
-        pin.requestBudget,
+        pin.requestBudget ?? null,
         pending.revision,
       ],
     );
@@ -69,7 +69,7 @@ export function claimEngineering(
        FROM run_snapshots s WHERE d.run_id=$1 AND s.run_id=d.run_id AND s.issue_revision=$5
          AND s.deadline>statement_timestamp() AND d.backend=$3 AND d.image=$4
          AND ($6::text IS NULL OR s.base_sha=$6)
-         AND d.result IS NULL AND d.execution<3 AND d.requests_used<d.request_budget
+         AND d.result IS NULL AND d.execution<3 AND (d.request_budget IS NULL OR d.requests_used<d.request_budget)
          AND (d.lease_until IS NULL OR d.lease_until<=statement_timestamp())
        RETURNING d.execution,s.base_sha,d.investigate_guidance,d.implement_guidance`,
       [
@@ -144,6 +144,16 @@ const live = `FROM run_snapshots s WHERE d.run_id=$1 AND s.run_id=d.run_id
   AND s.issue_revision=$3 AND s.deadline>statement_timestamp()
   AND d.lease_token=$2 AND d.lease_until>statement_timestamp() AND d.result IS NULL`;
 
+/** Heartbeats a still-authorized worker without reviving expired leases or extending the run. */
+export function isEngineeringLeaseLive(pool: Pool, key: RunKey, token: string) {
+  return update(pool, key, token, (client, params) =>
+    client.query(
+      `UPDATE engineering_dispatch d SET lease_until=least(s.deadline, statement_timestamp()+interval '90 seconds') ${live}`,
+      params,
+    ),
+  );
+}
+
 /** Charges a request before forwarding; a crash does not refund an uncertain call. */
 export function reserveEngineeringRequest(
   pool: Pool,
@@ -152,7 +162,7 @@ export function reserveEngineeringRequest(
 ) {
   return update(pool, key, token, (client, params) =>
     client.query(
-      `UPDATE engineering_dispatch d SET requests_used=requests_used+1 ${live} AND d.requests_used<d.request_budget`,
+      `UPDATE engineering_dispatch d SET requests_used=requests_used+1 ${live} AND (d.request_budget IS NULL OR d.requests_used<d.request_budget)`,
       params,
     ),
   );

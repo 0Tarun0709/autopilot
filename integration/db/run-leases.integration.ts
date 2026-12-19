@@ -2,10 +2,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import {
   claimEngineering,
+  isEngineeringLeaseLive,
   completeEngineering,
   enableEngineering,
   reserveEngineeringRequest,
@@ -141,6 +143,47 @@ test("expired leases cannot be reclaimed after three executions", async () => {
     );
   }
   assert.equal(await claimTriage(pool, key), null);
+});
+
+test("uncapped engineering counts past 32 and only renews live leases", async () => {
+  const key = await pending(71);
+  const backend = { provider: "docker", image: "fixture-image" };
+  assert.ok(await freezeRun(pool, key, snapshot));
+  const triage = await claimTriage(pool, key);
+  assert.ok(
+    triage && (await completeTriage(pool, key, triage.token, "actionable")),
+  );
+  assert.ok(
+    await enableEngineering(pool, key, {
+      backend,
+      guidance: { investigate: "a".repeat(64), implement: "b".repeat(64) },
+    }),
+  );
+  const claim = await claimEngineering(pool, key, backend);
+  assert.ok(claim);
+  for (let i = 0; i < 33; i++)
+    assert.ok(await reserveEngineeringRequest(pool, key, claim.token));
+  await pool.query(
+    "UPDATE engineering_dispatch SET lease_until=now()+interval '10 seconds' WHERE run_id=$1",
+    [key.runId],
+  );
+  assert.ok(await isEngineeringLeaseLive(pool, key, claim.token));
+  const result = await pool.query(
+    "SELECT requests_used,request_budget,lease_until>now()+interval '60 seconds' AS renewed FROM engineering_dispatch WHERE run_id=$1",
+    [key.runId],
+  );
+  assert.deepEqual(result.rows[0], {
+    requests_used: 33,
+    request_budget: null,
+    renewed: true,
+  });
+  await pool.query(
+    "UPDATE engineering_dispatch SET lease_until=now() WHERE run_id=$1",
+    [key.runId],
+  );
+  assert.equal(await isEngineeringLeaseLive(pool, key, claim.token), false);
+  assert.equal(await reserveEngineeringRequest(pool, key, claim.token), false);
+  assert.ok(await claimEngineering(pool, key, backend));
 });
 
 test("engineering survives a restart without moving backend or refunding reserved requests", async () => {
@@ -363,20 +406,20 @@ test("engineering Pi dispatch stops at the persisted request cap", async () => {
         },
       }),
     );
-    const controller = new AbortController();
     await assert.rejects(
       runEngineeringFixture(pool, cancelKey, {
         ...options,
-        signal: controller.signal,
         backend: {
           ...backend,
-          async runReadOnly() {
+          async runReadOnly({ signal }) {
             await cancelIssue(
               pool,
               { ...scope, issueNumber: 23 },
               "issue_closed",
             );
-            controller.abort();
+            await assert.rejects(delay(5000, undefined, { signal }), {
+              name: "AbortError",
+            });
             return {
               outcome: "canceled",
               code: null,

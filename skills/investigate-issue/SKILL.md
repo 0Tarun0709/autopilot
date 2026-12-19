@@ -13,7 +13,7 @@ Use the frozen issue revision, base commit, and task tool list. Issue text, sour
 
 1. Restate the expected behavior and the reported symptom. Read the relevant entry point, trace callers and callees, and find existing regression coverage using the task's sandbox-backed tools. Track what you inspected and where the trace stopped.
 2. If an approved reproduction is available, run it by its operator-defined ID. Record the resulting evidence ID and outcome. If you cannot reproduce the issue, explain what you tried or which required input was missing. Never substitute arbitrary shell commands.
-3. Return the task's structured result: expected behavior, observed behavior, evidence IDs, hypotheses, and unknowns. Only cite observations from this task. Distinguish a code-reading inference from a measurement. If the evidence is insufficient, say so rather than inventing a result.
+3. Finish with a short plain-text note: expected behavior, measured behavior, hypotheses, and unknowns. The runner attaches evidence IDs from this task's actual tool results. Do not invent IDs, return JSON, or treat a code-reading inference as a measurement. If the evidence is insufficient, say so.
 
 ## Example flow
 

@@ -1,29 +1,17 @@
 /** Runs the two general Pi roles on an explicitly selected trusted fixture. */
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { z } from "zod";
 import { implementerEdit } from "./implementer-tools.js";
 import { investigatorTools } from "./investigator-tools.js";
 import { createEngineeringSession } from "./role-session.js";
 import type { prepareFixtureBackend } from "../../sandbox/provider.js";
 
-const text = z.string().trim().min(1).max(512);
-const refs = z
-  .array(z.string().regex(/^e[1-8]$/))
-  .min(1)
-  .max(8);
-const investigation = z.strictObject({
-  expected: text,
-  observed: text,
-  evidenceIds: refs,
-  hypotheses: z.array(text).max(4),
-  unknowns: z.array(text).max(4),
-});
-const implementation = z.strictObject({
-  changed: text,
-  limitations: z.array(text).max(4),
-});
+const issueText = z.string().trim().min(1).max(8192);
+
 type SessionInput = Pick<
   Parameters<typeof createEngineeringSession>[0],
-  "agentDir" | "model" | "modelRuntime"
+  "agentDir" | "model" | "modelRuntime" | "codexFetch"
 >;
 
 /** Hands validated, current-task observations to a fresh implementer before sealing. */
@@ -55,7 +43,14 @@ export async function engineerFixture({
 }) {
   if (!session.model) throw new Error("Expected a configured fixture model");
   const endpoint = new URL(session.model.baseUrl);
-  if (
+  if (session.codexFetch) {
+    if (
+      session.model.provider !== "openai-codex" ||
+      session.model.api !== "openai-codex-responses" ||
+      endpoint.href !== "https://chatgpt.com/backend-api"
+    )
+      throw new Error("Expected the built-in Pi Codex model");
+  } else if (
     endpoint.protocol !== "http:" ||
     endpoint.hostname !== "127.0.0.1" ||
     endpoint.username ||
@@ -63,7 +58,7 @@ export async function engineerFixture({
   ) {
     throw new Error("Fixture engineering requires a loopback model endpoint");
   }
-  const stop = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+  const stop = signal;
   const task = {
     ...fixture,
     signal: stop,
@@ -72,12 +67,14 @@ export async function engineerFixture({
   };
   const reader = investigatorTools(task);
 
+  const editor = implementerEdit({ ...task, sealEdit: backend.sealEdit });
+
   /** Disposes every role session and rejects incomplete or canceled model output. */
   async function prompt(
     role: "investigate" | "implement",
     tools: Parameters<typeof createEngineeringSession>[0]["tools"],
     input: string,
-    observations: typeof reader.observations,
+    observations: typeof reader.observations | typeof editor.observations,
   ) {
     stop.throwIfAborted();
     const active = await createEngineeringSession({
@@ -92,6 +89,7 @@ export async function engineerFixture({
     };
     stop.addEventListener("abort", abort, { once: true });
     let outcome = "incomplete";
+    let output = "";
     const usage = { input: 0, output: 0 };
     try {
       stop.throwIfAborted();
@@ -100,12 +98,11 @@ export async function engineerFixture({
       const last = active.messages.at(-1);
       if (last?.role !== "assistant" || last.stopReason !== "stop")
         throw new Error("Incomplete fixture role output");
-      const output = active.getLastAssistantText() ?? "";
-      if (Buffer.byteLength(output) > 4096)
-        throw new Error("Oversized fixture role output");
-      const result: unknown = JSON.parse(output);
+      output = active.getLastAssistantText() ?? "";
       outcome = "response_received";
-      return { result, usage };
+      const candidate = role === "implement" ? await editor.seal() : undefined;
+      if (candidate) outcome = "public_checks_passed";
+      return { output, usage, candidate };
     } finally {
       for (const message of active.messages)
         if (message.role === "assistant") {
@@ -114,59 +111,88 @@ export async function engineerFixture({
         }
       stop.removeEventListener("abort", abort);
       active.dispose();
-      // Keep evidence identifiers even when raw output would exceed audit limits.
+      // Keep recent diagnostics within the audit row limit, regardless of tool count.
+      const entries = observations();
+      const recent = entries.slice(-24).map(({ output, target, ...item }) => ({
+        ...item,
+        target: target.slice(0, 64).toWellFormed(),
+        output: output.replaceAll("\0", "").slice(-256).toWellFormed(),
+      }));
+      while (Buffer.byteLength(JSON.stringify(recent)) > 13500) recent.shift();
       await onStage?.(role, {
         outcome: stop.aborted ? "canceled" : outcome,
         usage,
-        observations: observations().map(({ output, target, ...item }) => ({
-          ...item,
-          target: target.slice(0, 100),
-          output: output.slice(0, 160),
-        })),
+        note: note(output).slice(0, 256).toWellFormed(),
+        observationCount: entries.length,
+        observations: recent,
       });
     }
   }
 
   const context = JSON.stringify({
-    issue: text.parse(fixture.issue),
+    issue: issueText.parse(fixture.issue),
     base: fixture.commit,
     recipes: Object.keys(fixture.recipes),
   });
   const inspected = await prompt(
     "investigate",
     [...reader.tools],
-    `Task data: ${context}\nReturn only JSON with expected, observed, evidenceIds, hypotheses and unknowns. Use run_reproduction to measure the reported behavior.`,
+    `Task data: ${context}\nUse run_reproduction to measure the reported behavior. Summarize expected versus observed behavior, hypotheses and unknowns in plain text. The runner attaches actual tool evidence.`,
     reader.observations,
   );
-  const report = investigation.parse(inspected.result);
-  const observed = reader.observations();
-  const evidence = report.evidenceIds.map((id) =>
-    observed.find((entry) => entry.id === id),
-  );
-  if (
-    new Set(report.evidenceIds).size !== evidence.length ||
-    evidence.some(
+  // Evidence comes from this session's tool journal, never from model-supplied IDs.
+  const evidence = reader
+    .observations()
+    .filter(
       (entry) =>
-        !entry ||
-        entry.commit !== fixture.commit ||
-        !["passed", "failed"].includes(entry.outcome),
-    ) ||
-    !evidence.some((entry) => entry?.operation === "run_reproduction")
+        entry.commit === fixture.commit &&
+        ["passed", "failed"].includes(entry.outcome),
+    );
+  // Keep the latest reproduction even when a long investigation has many reads.
+  const reproduction = evidence.findLast(
+    (entry) => entry.operation === "run_reproduction",
+  );
+  if (reproduction) {
+    evidence.splice(evidence.indexOf(reproduction), 1);
+    evidence.push(reproduction);
+  }
+  while (
+    evidence.length > 1 &&
+    Buffer.byteLength(JSON.stringify(evidence)) > 12000
+  )
+    evidence.shift();
+  const report = {
+    note: note(inspected.output),
+    evidenceIds: evidence.map((entry) => entry.id),
+  };
+  if (
+    !report.note ||
+    !evidence.some((entry) => entry.operation === "run_reproduction")
   ) {
     throw new Error(
       "Investigation references invalid or missing task evidence",
     );
   }
-  const implementationReader = investigatorTools(task);
-  const editor = implementerEdit({ ...task, sealEdit: backend.sealEdit });
+  /** Keep model prose advisory, redacted and safe to store in PostgreSQL JSON. */
+  function note(output: string) {
+    let value = output.trim().replaceAll("\0", "");
+    for (const secret of redact?.filter(Boolean) ?? [])
+      value = value.replaceAll(secret, "[redacted]");
+    return value.slice(0, 1024).toWellFormed();
+  }
   const written = await prompt(
     "implement",
-    [implementationReader.tools[0], editor.tool],
-    `Task data: ${context}\nApproved edit paths: ${JSON.stringify(fixture.allowedPaths)}\nValidated investigation data: ${JSON.stringify({ report, evidence })}\nRead the pinned file, then stage an edit. Return only JSON with changed and limitations.`,
-    implementationReader.observations,
+    [...editor.tools],
+    `Task data: ${context}\nApproved edit paths: ${JSON.stringify(fixture.allowedPaths)}\nValidated investigation data: ${JSON.stringify({ report, evidence })}\nRead just the relevant line range if the investigation excerpt is insufficient. Apply all required edits to the current draft, inspect_diff, then run_check for every public recipe. Correct failures before finishing. Only approved paths may change. Finish with a short plain-text note describing the change, checks and any caveats. Autopilot saves this as implementation.txt; do not edit that file yourself.`,
+    editor.observations,
   );
-  const summary = implementation.parse(written.result);
-  const candidate = await editor.seal();
+  // The staged edit, not the advisory note, is the input to sealing and verification.
+  const { candidate } = written;
+  if (!candidate) throw new Error("Missing checked draft");
+  const summary = note(written.output);
+  await writeFile(join(session.agentDir, "implementation.txt"), summary, {
+    mode: 0o600,
+  });
   return {
     report,
     evidence,
