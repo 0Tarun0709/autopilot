@@ -1,6 +1,6 @@
 # Autopilot — implementation plan and project record
 
-**Status: M0 in progress.** The standalone TypeScript toolchain and first policy check are in place. No runnable service, infrastructure or integrations exist yet. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
+**Status: M0 complete; next is M1.** The local toolchain, first policy check, PostgreSQL migrations and transactional queue foundation are verified. No API, worker or GitHub integration exists yet. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
 
 ## 1. Start here on every task
 
@@ -20,15 +20,16 @@ Build a standalone service that notices eligible issues, investigates them and o
 
 | Field | Current value |
 |---|---|
-| Current milestone | M0 — local foundation |
-| Next change | Add local PostgreSQL via Compose, versioned migrations and isolated integration test setup. |
-| Completed gates | None; the first M0 item is complete. |
-| Blockers | None for M0. Live integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: all four offline checks passed in a fresh temporary copy with Node 26.13.0 and pnpm 11.9.0. |
+| Current milestone | M1 — signed issue to durable acknowledgment (not started) |
+| Next change | Add API and worker entry points, normalize events, verify signatures, deduplicate deliveries and persist authorized scope. |
+| Completed gates | M0 — local foundation. |
+| Blockers | None for offline M1 work. Live integration requires an authorized test installation later. |
+| Last verified | 2026-12-19: all four offline checks and the disposable PostgreSQL integration suite passed in a fresh temporary copy. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
-- M0 item 1 · 2026-12-19 · `pnpm install --offline --frozen-lockfile` (warm store), `pnpm build && pnpm lint && pnpm format:check && pnpm test` · clean copy passed, and inverting the enablement predicate in that copy made the disabled-repository test fail · policy unit only; workflow wiring and database integration remain unverified.
+- M0 item 1 · 2026-12-19 · `pnpm install --offline --frozen-lockfile` (warm store), `pnpm build && pnpm lint && pnpm format:check && pnpm test` · clean copy passed, and inverting the enablement predicate in that copy made the disabled-repository test fail · policy unit only; workflow wiring was not verified.
+- M0 · 2026-12-19 · `pnpm install --offline --frozen-lockfile` (warm store), `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · fresh copy passed; PostgreSQL 18.7 applied, reversed and reapplied the SQL migration, and verified that a run and its pg-boss job commit or roll back together. Removing the transaction adapter made both integration tests fail; disposable volumes were removed · worker recovery and workflow wiring are later gates.
 
 ## 2. Architecture and design decisions
 
@@ -249,8 +250,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 ### M0 — Local foundation
 
 - [x] Initialize a standalone Git repository if absent, pin Node/pnpm, configure strict TypeScript, lint, formatting and offline tests. Add README setup and scripts `build`, `lint`, `test`, `format:check`. Start with a real policy test: disabled repositories cannot start work.
-- [ ] Add local PostgreSQL via Compose, versioned migrations and isolated integration test setup. Document environment variables with safe examples; ignore secrets and generated output.
-- [ ] Prove that a domain write and a queued task commit or roll back together. Document the selected dependency versions and transaction approach.
+- [x] Add local PostgreSQL via Compose, versioned migrations and isolated integration test setup. Document environment variables with safe examples; ignore secrets and generated output.
+- [x] Prove that a domain write and a queued task commit or roll back together. Document the selected dependency versions and transaction approach.
 
 **Exit:** clean checkout passes the four offline commands. `pnpm test:integration` against disposable PostgreSQL proves migration from empty and atomic rollback. No paid or remote service required.
 
