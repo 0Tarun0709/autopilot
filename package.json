@@ -9,6 +9,8 @@
   },
   "scripts": {
     "build": "tsc",
+    "start:api": "node dist/src/bin/api.js",
+    "start:worker": "node dist/src/bin/worker.js",
     "lint": "eslint .",
     "test": "pnpm build && node --test \"dist/test/**/*.test.js\"",
     "format:check": "prettier --check .",
@@ -26,8 +28,10 @@
     "typescript-eslint": "8.76.0"
   },
   "dependencies": {
+    "fastify": "5.12.10",
     "node-pg-migrate": "9.0.1",
     "pg": "8.23.1",
-    "pg-boss": "12.43.0"
+    "pg-boss": "12.43.0",
+    "zod": "4.6.7"
   }
 }

@@ -29,6 +29,11 @@ export async function inTransaction<T>(
   }
 }
 
+/** Routes pg-boss SQL through the caller's checked-out transaction client. */
+export function transactionDb(client: PoolClient): Db {
+  return { executeSql: (sql, values) => client.query(sql, values) };
+}
+
 /** Inserts a run and returns the job ID using the caller's open transaction. */
 export async function saveAndEnqueueRun(
   client: PoolClient,
@@ -37,10 +42,11 @@ export async function saveAndEnqueueRun(
 ): Promise<string> {
   await client.query("INSERT INTO runs (id) VALUES ($1)", [runId]);
 
-  const db: Db = {
-    executeSql: (sql, values) => client.query(sql, values),
-  };
-  const jobId = await boss.send(startRunQueue, { runId }, { db });
+  const jobId = await boss.send(
+    startRunQueue,
+    { runId },
+    { db: transactionDb(client) },
+  );
   if (!jobId) {
     throw new Error("Start-run job was not inserted");
   }

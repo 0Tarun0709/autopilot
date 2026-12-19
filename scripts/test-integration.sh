@@ -27,12 +27,14 @@ compose up --detach --wait --wait-timeout 90 --pull never
 address=$(compose port postgres 5432)
 export DATABASE_URL="postgresql://autopilot:local-dev-only@$address/autopilot"
 pnpm db:migrate
+# Verify both reversible migrations before exercising the freshly reapplied schema.
 pnpm db:rollback
-table_exists=$(compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 \
-  -U autopilot -d autopilot -c "SELECT to_regclass('public.runs') IS NOT NULL")
-if [ "$table_exists" != f ]; then
-  printf '%s\n' 'Down migration did not remove public.runs' >&2
+pnpm db:rollback
+tables=$(compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 \
+  -U autopilot -d autopilot -c "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'pgmigrations'")
+if [ -n "$tables" ]; then
+  printf '%s\n' 'Down migrations left domain tables behind' >&2
   exit 1
 fi
 pnpm db:migrate
-node --test dist/integration/*.integration.js
+node --test "dist/integration/**/*.integration.js"
