@@ -5,6 +5,8 @@
     "module": "NodeNext",
     "types": ["node"],
     "strict": true,
+    // Pi 1.10.0 ships generated provider declarations without NodeNext JSON attributes.
+    "skipLibCheck": true,
     "noEmitOnError": true,
     "rootDir": ".",
     "outDir": "dist"
