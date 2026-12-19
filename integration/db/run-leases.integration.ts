@@ -223,6 +223,10 @@ test("engineering survives a restart without moving backend or refunding reserve
     null,
   );
   assert.equal(
+    await claimEngineering(pool, key, { ...backend, provider: "replacement" }),
+    null,
+  );
+  assert.equal(
     await completeEngineering(pool, key, active.token, { invalid: true }),
     false,
   );
