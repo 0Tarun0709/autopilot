@@ -21,10 +21,10 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
-| Next change | Extend the Pi probe into sandbox-backed investigation and implementation. Keep hosted providers explicitly opt-in and publication disabled. |
+| Next change | Add a separate sandbox-backed Pi implementation session that consumes validated investigation evidence and seals a candidate. Keep publication disabled. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
 | Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: Pi 1.10.0 used the configured loopback model to read a pinned Docker fixture; offline quota, unavailable inference and cancellation checks passed. |
+| Last verified | 2026-12-19: the configured local Pi model read pinned Docker evidence and returned validated coupon totals; offline quota, unavailable inference and cancellation checks passed. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
@@ -50,6 +50,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M4 local model preflight · 2026-12-19 · cached `llama3.2:3b` through Ollama 0.40.17 on a 32 GiB Intel Mac returned `report_fixture({ value: "coupon" })` via loopback `/api/chat` with cloud disabled (162 prompt tokens, 13 output tokens, 7.8 seconds total). Candidate model uses the [Llama 3.2 Community License](https://www.llama.com/llama3_2/license/); this is not a minimum hardware measurement. Pi SDK 1.10.0 declares Node >=22.19.0 and is a candidate for the pinned Node 26 toolchain. This probe did not run Pi, execute a tool, or verify fallback behavior; no M4 gate passed.
 
 - M4 Pi fixture probe · 2026-12-19 · `pnpm test` plus the opt-in local Pi fixture test · Pi 1.10.0, Ollama 0.40.17 and cached Llama 3.2 3B on the 32 GiB Intel Mac read the exact pinned Docker file in two requests (281 input, 73 output tokens; 16.1 seconds). A zero quota reached no upstream; a 503 and cancellation stopped without a fixture result. This proves the no-fee fixture tool path, not live investigation or coding. OpenAI and Anthropic are intended hosted providers; their environment settings do not enable them and no paid fallback is allowed. Strict project checking remains enabled; third-party declaration checking is skipped for the pinned SDK's generated NodeNext declaration incompatibilities.
+
+- M4 investigation slice · 2026-12-19 · `pnpm test` and the opt-in local Pi fixture test · a fresh read-only Pi session loaded only bundled `investigate-issue` guidance and produced a validated 90-versus-80 coupon report from the pinned Docker copy, not the modified working tree. Evidence includes the base commit and guidance digest. The cached model did not reliably emit a second tool call, so the session validates the final JSON against the first tool's observed totals; malformed or mismatched output is incomplete. Implementation, durable workflow integration and the historical-bug exit gate remain open.
 
 ## 2. Architecture and design decisions
 
