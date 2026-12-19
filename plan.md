@@ -21,7 +21,7 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
-| Next change | Exercise both general Pi sessions end to end on the locale fixture, binding implementation to validated investigation evidence. Then wire durable dispatch and pin backend identity per attempt. Keep publication disabled. |
+| Next change | Wire leased engineering dispatch around the proven locale fixture handoff; persist backend identity, guidance, request reservations and bounded evidence across retries and cancellation. Keep publication disabled. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
 | Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
 | Last verified | 2026-12-19: the local Pi model investigated the coupon fixture, produced a sealed candidate in a separate session, and passed a clean Docker check. |
@@ -62,6 +62,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M4 sandbox startup slice · `pnpm sandbox:preflight` read `SANDBOX_PROVIDER` from `.env` and passed against the pinned Docker image; an unsupported provider failed without fallback. `pnpm test` and `pnpm test:sandbox` passed, including offline rejection of missing configuration, missing capabilities and failed preflight, and real investigator operations through the selected adapter. The durable worker, restart pinning and original-backend cleanup checks remain open.
 
 - M4 scoped edit slice · `pnpm test` and `pnpm test:sandbox` passed. The implementer tool stages one exact edit on an operator-approved file. Trusted code applies and seals it via the selected Docker adapter; an independent check verified the locale candidate without touching the dirty checkout. The Docker test exercises tool operations directly and rejects unapproved paths, stale text, duplicate edits and cancellation. General Pi session orchestration and durable dispatch remain unverified.
+
+- M4 general role handoff · `pnpm test:sandbox` exercises fresh investigator and implementer Pi sessions with synthetic inference and real Docker. A fabricated evidence ID stops before implementation. A valid reproduction observation from the pinned locale base reaches a separate implementer, which stages a scoped edit. Independent Docker checks exercise two inputs against the sealed tree; the dirty host checkout stays unchanged. Usage is measured from test responses, not a real provider. Durable dispatch, usage on failure, and an authorized historical-bug run remain open.
 
 ## 2. Architecture and design decisions
 
