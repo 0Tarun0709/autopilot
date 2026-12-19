@@ -262,12 +262,34 @@ The **default spending cap is $0**. Keep the local path functional through every
 |---|---|---|
 | API, worker, queue and evidence | Local Fastify and worker processes, PostgreSQL, pg-boss and local storage | Managed hosting, database or object storage only with a documented self-hosted fallback. |
 | Agent execution | Pi SDK, reviewed Ponytail guidance and a compatible locally served model with suitable license and tool support. Evaluate Ollama first. | Hosted models and additional native harnesses are opt-in. A free SDK does not guarantee free inference. |
-| Isolation | Docker Engine on Linux for trusted fixtures. Do not require a paid Docker Desktop license. | Evaluate OpenSandbox for self-hosted execution and Unikraft or Modal for managed execution. Untrusted workloads remain disabled until isolation is proven. |
+| Isolation | Docker Engine on Linux for trusted fixtures. Do not require a paid Docker Desktop license. | Use Unikraft Cloud as the first opt-in managed sandbox pilot. Keep Modal and self-hosted OpenSandbox as alternatives. Untrusted workloads remain disabled until isolation is proven. |
 | Integration and verification | GitHub App on an eligible free repository, Octokit and repository-native checks. No required paid CI runner. | Managed review, observability or evaluation products must not become publication prerequisites. |
 
 - No automatic paid upgrades, overages or fallback to a billable provider. Credentials alone are not consent. Require explicit operator authorization and a finite cap before any paid operation. If the allowance is exhausted or charges cannot be bounded, stop with a clear reason.
 - Free tiers are optional, not infrastructure guarantees. Recheck [Unikraft Hobby](https://unikraft.com/pricing), [Modal credits](https://modal.com/pricing) and [Vercel Sandbox limits](https://vercel.com/docs/vercel-sandbox/pricing) before a pilot. Confirm plan eligibility, egress controls, quota enforcement and cleanup. Do not depend on E2B or Daytona trial credits for continuing operation.
 - Before adopting a dependency, check the license for the intended use, including model weights and redistribution terms. Record the no-fee alternative and test it without cloud credentials. If the alternative cannot meet safety requirements, disable the feature rather than weakening isolation.
+
+### Managed sandbox choice and switching providers
+
+**Unikraft Cloud is the first managed provider to integrate, not the default runtime.** Keep Docker for offline development. Hosting the API, worker and database is a separate decision. Start with an authorized, non-sensitive fixture on Hobby; do not send private code to a provider without repository-specific approval.
+
+- When adding the second backend, extract only the operations used by Pi and the verifier: provision a pinned workspace, read/write scoped files, run bounded commands, cancel and destroy. Keep the [Unikraft JavaScript SDK](https://unikraft.com/docs/sdks/js/sandboxes) and credentials in the trusted adapter, outside the guest. Pi, workflow policy and the publisher stay provider-independent.
+- Select an approved backend before starting a task and record its identity, image and isolation settings with the evidence. On quota exhaustion, outage or missing controls, stop and report why. Never silently move code, weaken isolation or incur charges. An operator can retry on another approved backend in a fresh workspace from the same pinned inputs. Rerun affected checks; never reuse partial results.
+- If Unikraft cannot meet isolation, compatibility or quota requirements, evaluate Modal first for managed compute, then Vercel Sandbox if its limits fit. E2B and Daytona are optional experiments only, not recurring free capacity. If code must stay local, use the self-hosted roadmap below. Implement alternatives only when needed and run the same acceptance suite before switching.
+- If repeated setup becomes costly, benchmark Unikraft snapshots and branching against clean provisioning. Snapshot only approved, credential-free base environments, never a live agent session. Reconstruct each sealed candidate independently for review and verification.
+
+### Self-hosted sandbox roadmap
+
+Keep the simplest backend that passes the workload’s safety checks. These are evaluation candidates, not required installations or automatic upgrades.
+
+| Stage | What to evaluate | Decision criterion |
+|---|---|---|
+| Development (M3) | Keep Docker Engine for trusted fixtures. Consider rootless Podman if the host cannot use Docker or needs rootless operation. | Run the same fixture, resource-limit and cleanup tests on either runtime. Rootless mode alone does not qualify a backend for untrusted code. |
+| Initial Linux deployment (before untrusted runs) | Evaluate Docker with gVisor (`runsc`). | Confirm the selected runtime is actually active and repository builds and tests work. Refuse to run if isolation is unavailable; never fall back silently to ordinary Docker. |
+| Stronger isolation | Compare Firecracker microVMs with Kata Containers when hardware-backed separation is required. | Verify host virtualization support, isolation, startup time, memory overhead and cleanup under failure. |
+| Multi-worker operation (M9) | Evaluate OpenSandbox if provisioning and managing concurrent sandboxes becomes a bottleneck. | Verify compatibility with the chosen runtime. OpenSandbox manages lifecycle; the execution backend still provides isolation. |
+
+Before enabling untrusted repositories, demonstrate that jobs cannot access host credentials, the container runtime socket or other jobs’ files. Test outbound network restrictions, resource limits, cancellation and cleanup after worker or host failure. Record the tested host, runtime and results. If a check fails, keep untrusted execution disabled. No managed provider is required at any stage.
 
 ### Workflow and security invariants
 
@@ -408,7 +430,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M7 — v0.2: reliable teammate
 
-- [ ] Document and repeat the self-hosted setup without cloud keys. Before opting into managed compute, compare Unikraft and Modal against that baseline for isolation, networking, concurrent memory limits, cleanup and total cost per verified fix. Check whether Unikraft’s separate Network Shield instance fits the plan. Do not provision services without permission.
+- [ ] Repeat the self-hosted setup without cloud keys. Add the optional Unikraft adapter with offline contract tests for cancellation, quota rejection, unavailable isolation and cleanup after interruption. Verify that none triggers automatic provider switching.
+- [ ] With explicit authorization, run the Unikraft Hobby pilot. Confirm a hard $0 ceiling, image compatibility, outbound denial and whether Network Shield is available and fits the instance and memory quotas. Test sequential execution if concurrency is constrained. Compare cleanup, time and cost per verified fix with the local baseline. Record results before enabling any repository; keep the adapter disabled if required controls cannot be proven.
 
 - [ ] Add authorized `stop`, `status`, `retry`, clarification and approval handling. Support material issue edits and reopen events without churn. Reconcile missed deliveries, stranded tasks, abandoned sandboxes and uncertain publications.
 - [ ] Handle explicit maintainer requests to address PR feedback. Link a new run to the existing draft, pin its head, rerun all gates and update only an unchanged bot-owned branch. Stop on human edits or closed PRs.
