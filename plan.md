@@ -1,6 +1,6 @@
 # Autopilot — implementation plan and project record
 
-**Status: M2 complete locally; next is M3.** The offline coupon workflow and restart recovery are verified against PostgreSQL. The GitHub worker does not dispatch fixture tasks. Signed webhook intake, pending-run eligibility, revocation, and acknowledgment recovery are verified locally with PostgreSQL and a fake GitHub adapter. No coding execution or PR publishing is wired. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
+**Status: M3 complete locally; next is M4.** Trusted fixture isolation, candidate sealing, and cleanup across an isolated Linux reboot are verified. The offline coupon workflow and restart recovery are verified against PostgreSQL. The GitHub worker does not dispatch fixture tasks. Signed webhook intake, pending-run eligibility, revocation, and acknowledgment recovery are verified locally with PostgreSQL and a fake GitHub adapter. No coding execution or PR publishing is wired. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
 
 ## 1. Start here on every task
 
@@ -20,11 +20,11 @@ Build a standalone service that notices eligible issues, investigates them and o
 
 | Field | Current value |
 |---|---|
-| Current milestone | M3 — real local execution boundary (in progress) |
-| Next change | Run `scripts/test-sandbox-reboot.sh` (prepare and verify) across a real reboot on a disposable Linux Docker Engine host. |
-| Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow. |
-| Blockers | The available Docker Desktop daemon is shared; the restart gate requires an isolated test host. Live integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, 14 PostgreSQL integration tests and 3 offline end-to-end tests passed. |
+| Current milestone | M4 — real investigation and coding, publication disabled (not started) |
+| Next change | Select a local tool-capable model and compatible Pi SDK release for the $0 path, with remote publication disabled. |
+| Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
+| Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
+| Last verified | 2026-12-19: real Linux guest reboot cleanup and all 8 sandbox tests passed on Docker Engine 29.1.3. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
@@ -44,6 +44,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M3 sealing and verification slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:sandbox` · 5 unit tests and 8 Docker suite cases passed; sealed additions and edits reconstructed to the same tree, reviewer writes were denied, verifier writes were disposable, unsupported changes were rejected, and baseline failure, candidate failure, timeout and Docker unavailability were distinguished · isolated Docker host restart remains unverified; M3 is open.
 
 - M3 reboot harness · `sh -n scripts/test-sandbox-reboot.sh` and `pnpm test:sandbox` passed; the reboot script refused to run on macOS as intended. A real reboot on an isolated Linux Docker Engine host is still required; no reboot gate passed.
+
+- M3 · 2026-12-19 · `scripts/test-sandbox-reboot.sh prepare` and `verify` on a disposable Lima Ubuntu 24.04.5 Linux guest with Docker Engine 29.1.3 · the same engine returned after a new guest boot, 5 seconds after fixture start (30-second fixture deadline); the recorded container was absent and all 8 sandbox tests passed · trusted fixtures only; production isolation is not established.
 
 ## 2. Architecture and design decisions
 
@@ -367,7 +369,7 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 ### M3 — Real local execution boundary
 
 - [x] Materialize a pinned, credential-free source snapshot into a disposable local Docker environment for trusted fixtures only. Enforce resource, path, network, process and output limits. Test cleanup on cancellation and runner death.
-- [ ] Verify orphan cleanup across a Docker host restart on an isolated test host.
+- [x] Verify orphan cleanup across a Docker host restart on an isolated test host.
 - [x] Extract and seal changes independently, including new files. Prove path/mode policy, protected-file rejection and byte limits. Build separate read-only review and writable disposable verification copies.
 - [x] Implement real operator-defined checks, baseline comparison, bounded failure feedback and distinct timeout/infrastructure outcomes. Keep secret-bearing services out of the sandbox.
 
