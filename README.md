@@ -133,8 +133,8 @@ then reconstructs the exact tree from the pinned base for independent review
 and verification. Review gets a read-only source copy; each verification check
 gets a fresh writable copy. Failed checks are compared against the unchanged
 base, and timeout or Docker infrastructure failures never count as a pass.
-The isolated Docker host restart gate is still open in `plan.md`. Use a
-throwaway Linux host with local Docker Engine, no existing containers, project
+The isolated Docker host restart gate passed on a disposable Ubuntu Lima VM.
+To repeat it, use a throwaway Linux host with local Docker Engine, no existing containers, project
 dependencies installed, and the pinned image cached. Save evidence on disk that
 survives reboot:
 
