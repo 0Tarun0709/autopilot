@@ -21,7 +21,7 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
-| Next change | Wire Pi investigation and implementation into the durable workflow with frozen guidance and persisted usage. Keep publication disabled. |
+| Next change | Bind the general Pi roles to sandbox-backed operations on a non-coupon fixture, then wire leased dispatch and persist usage and evidence. Keep publication disabled. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
 | Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
 | Last verified | 2026-12-19: the local Pi model investigated the coupon fixture, produced a sealed candidate in a separate session, and passed a clean Docker check. |
@@ -54,6 +54,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M4 investigation slice · 2026-12-19 · `pnpm test` and the opt-in local Pi fixture test · a fresh read-only Pi session loaded only bundled `investigate-issue` guidance and produced a validated 90-versus-80 coupon report from the pinned Docker copy, not the modified working tree. Evidence includes the base commit and guidance digest. The cached model did not reliably emit a second tool call, so the session validates the final JSON against the first tool's observed totals; malformed or mismatched output is incomplete. Implementation, durable workflow integration and the historical-bug exit gate remain open.
 
 - M4 implementation slice · 2026-12-19 · `pnpm test` and the opt-in Pi/Docker fixture test · detailed bundled skills define authority, workflow steps, failure behavior and example outputs. A fresh session used validated investigation evidence for the same base to propose a one-line fixture fix (2 model requests, 697 input and 26 output tokens). Trusted code applied and sealed it in Docker; a fresh verifier checked two input pairs against the sealed tree. This is a synthetic fixture only; durable integration, trusted guidance pinning and an authorized historical run remain open.
+
+- M4 role boundary slice · `pnpm lint`, `pnpm test` and the opt-in Pi/Docker fixture test passed · general investigator and implementer guidance is separate from coupon instructions. A fake provider observed the exact supplied tool roster and one copy of pinned guidance without ambient repository or profile resources. The session rejects write tools for investigators and mismatched guidance before inference. The coupon investigation and sealed implementation regression still passed with local Ollama. The general role tools are not yet bound to a real workspace or durable task; the updated M4 gates remain open.
 
 ## 2. Architecture and design decisions
 
@@ -216,6 +218,22 @@ Autopilot decides **when** to start an agent, selects the role, model, tool perm
 
 **Harness and model are separate choices.** Ship Pi first. Select a compatible model at configuration time before the first live run; do not hard-code a vendor in workflow logic. In the ultimate version, support three native harnesses: Pi SDK, Anthropic Claude Agent SDK and OpenAI Codex SDK. Claude or OpenAI models used through Pi alone do not count as native SDK support. Keep each SDK behind its own adapter and select the harness and compatible model per role. Reject unsupported combinations before starting paid work; never silently switch providers.
 
+#### How the engineering worker assembles a Pi session
+
+For each leased task, the worker resolves the role from trusted workflow state, not from the prompt. `src/engines/pi/` creates a fresh session with frozen guidance, an isolated resource loader and an explicit tool allowlist. Bind tools to the task’s workspace, revision, deadline and cancellation signal. Disable default built-ins (`noTools: "builtin"`), supply only approved `customTools` and check the effective tool set before prompting. Fail closed on unexpected capabilities or changed guidance. Dispose the session and release resources on every exit.
+
+| Role | Workspace and allowed operations | Proposed result |
+|---|---|---|
+| Investigator | Read/search the pinned base; run approved reproductions in disposable copies. | Observations, evidence IDs, hypotheses and unknowns. |
+| Implementer | Read/search, narrowly scoped edit/write, inspect diff and run approved checks in a private workspace. | Focused change and regression coverage for the application to seal. |
+| Reviewer | Read/search the sealed candidate and inspect its diff and authorized evidence. No edits or implementation transcript. | Findings with severity, location and supporting evidence. |
+| Repairer | Start a new writable copy of the previous candidate with bounded feedback. Use implementer tools. | Revised change, addressed findings and unresolved blockers. |
+
+- **Tools:** reuse Pi’s `read`, `grep`, `find`, `ls`, `edit` and `write` only when all operations are sandbox-backed. Add narrow tools such as `inspect_diff`, `run_reproduction`, `run_check` and `read_evidence` as needed. Resolve check IDs through operator policy, not model-supplied shell commands. No host fallback, GitHub writes, approval or publishing tools. Agent checks do not replace independent verification.
+- **Evidence and limits:** trusted adapters enforce call counts, output limits, deadlines and cancellation even without extensions. Persist bounded, redacted observations with a task-scoped ID, revision or workspace snapshot, operation and outcome. Reject invented, stale or cross-task references. Never treat an observation from a mutable workspace as proof for a sealed candidate.
+- **Submissions:** compare typed tools such as `submit_investigation` and `submit_review` with validated final JSON on the local model before replacing the current path. Accept at most one valid terminal result per task. Validate meaning and evidence in application code; a tool call never approves a candidate or advances workflow state by itself.
+- **Extensions:** use `session.subscribe()` for tool outcomes, timing and usage first. Only register reviewed, pinned application-owned extension factories for missing behavior, such as a pre-execution `tool_call` veto. Extensions run with worker privileges. Never discover executable resources from the target repository or user profile, install packages at runtime or rely on a hook as the only control. Record enabled tool names and extension versions with the run.
+
 #### Trusted skills and session roles
 
 Start with four application-owned procedures in `skills/<name>/SKILL.md`. Keep them plain instructions usable by future harnesses, not scripts or a parallel policy language. Use the Pi resource loader with an explicit allowlist and isolated configuration. Mandatory instructions must reach the session even if the model never invokes a skill. Keep optional reference material on demand. Record skill content digests with the effective run configuration.
@@ -227,7 +245,9 @@ Start with four application-owned procedures in `skills/<name>/SKILL.md`. Keep t
 | `review-candidate` | Fresh read-only session. Inspect correctness, callers, test quality, weakened checks, separation of concerns, leaky abstractions and unnecessary complexity. Require concrete evidence for blockers. |
 | `repair-candidate` | Writer starts from the prior candidate and bounded feedback. Address demonstrated failures, avoid unrelated rewrites and explain unresolved blockers. |
 
-Use separate sessions when moving from read-only investigation to writable implementation unless the capability change is independently enforced. Keep the verifier outside Pi. Do not add a skill for deterministic checks, eligibility or publication.
+Keep coupon-specific examples and the `read_fixture` contract in the fixture path. General skills must specify inputs, available tools, evidence requirements, stop conditions, failure responses and examples that distinguish measured facts from hypotheses. Require investigation to trace callers and record reproduction attempts, implementation to preserve existing contracts and tests, review to substantiate blockers and repair to identify repeated failures. Evaluate optional navigation, reproduction, regression-testing or architecture guidance only against observed gaps. Do not load the entire library into every session.
+
+Use separate sessions when moving from read-only investigation to writable implementation. Keep the verifier outside Pi. Do not add a skill for deterministic checks, eligibility or publication.
 
 #### Reuse Ponytail inside the existing roles (M4–M5)
 
@@ -416,6 +436,9 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M4 — Real investigation and coding, publication disabled
 
+- [ ] Wire investigator and implementer profiles into the durable engineering worker per §2.6. Preserve the coupon probe as a fixture; exercise general skills on a different repository shape. Freeze guidance before dispatch and persist usage and tool evidence even on cancellation.
+- [ ] With a fake provider, assert exact role tools, mandatory guidance loaded once, no ambient resources, no host fallback and no writes by investigators. Test quota exhaustion, oversized output, cancellation and stale evidence with extensions disabled. Add a trusted extension only for a demonstrated gap and test its failure behavior.
+
 - [ ] Prove the $0 path with a real local tool-capable model through Pi. Record model license, hardware needs and usage. Start from Pi’s [remote tool operations example](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/ssh.ts) rather than rebuilding the tools. Test that unavailable local inference and exhausted quotas cannot trigger a paid fallback.
 
 - [ ] Pin a compatible `@earendil-works/pi-coding-agent` release and implement the Pi SDK adapter described in §2.6 behind the same application contract as the fixture engine. Test resource isolation, tool scope, cancellation, session cleanup and usage reporting before enabling paid calls.
@@ -426,6 +449,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 **Exit:** an opt-in live run produces a reconstructable candidate, an evidence report and measured usage. Independently exercise expected behavior. Demonstrate that a depleted budget prevents another paid invocation. Keep live writes off.
 
 ### M5 — Independent review and bounded repair
+
+- [ ] Exercise reviewer and repairer profiles against the same candidate. Prove the reviewer cannot mutate it and the repairer produces a distinct candidate. Compare typed submissions with final JSON for malformed, duplicate and unsupported findings; reject invalid evidence on both paths.
 
 - [ ] Before adding orchestration, review a pinned revision of [ProPR](https://github.com/integry/propr). Trace issue dispatch, review and repair limits, PR updates, credential isolation and retry recovery in source and tests. Compare against local Pi support, the $0 path and candidate-specific gates. Record file references, license obligations and an adopt/reuse/learn decision. Do not migrate on README claims alone.
 
@@ -463,6 +488,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 **Exit:** unattended controlled pilot survives service restarts, webhook downtime, competing workspaces, revoked access and provider outages. Commands and feedback cannot spawn duplicate work. Demonstrate recovery and deletion using test data.
 
 ### M8 — Evidence and rollout decision
+
+- [ ] Compare baseline role skills with one guidance change at a time on the same pinned tasks and model. Track hidden-test success, missed regressions, false blockers, invalid submissions, tool calls and cost. Keep optional skills only when measured results justify the added context.
 
 - [ ] Evaluate [Harbor](https://github.com/laude-institute/harbor) with local fixtures before building a benchmark runner. Keep evaluation tooling separate from production and compare the local model baseline with any explicitly authorized paid runs.
 
