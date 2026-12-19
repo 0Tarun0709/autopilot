@@ -2,7 +2,8 @@
 
 Autopilot will turn eligible issues into verified draft pull requests for human
 review. M0 provides the local development setup, first policy check, and
-database and queue foundation. See [plan.md](plan.md) for progress.
+database and queue foundation. M1 adds local signed webhook intake and a
+worker that stages deliveries. See [plan.md](plan.md) for progress.
 
 ## Local setup
 
@@ -63,3 +64,25 @@ A single `pg` client inserts the run and passes that same client to pg-boss
 via its `db.executeSql` adapter. The transaction commits both writes, or
 rolls both back if enqueueing fails or later work throws. The queue payload
 contains only the run ID.
+
+## Local webhook intake
+
+After migrating the local database, run these commands in two shells with
+the same local `DATABASE_URL`:
+
+```sh
+pnpm build
+GITHUB_WEBHOOK_SECRET=synthetic-local-secret pnpm start:api
+```
+
+```sh
+pnpm start:worker
+```
+
+The API accepts JSON at `POST http://127.0.0.1:3000/webhooks/github`. The
+example secret is for synthetic local requests only. Issue and comment
+deliveries require an enabled installation and repository already mapped to
+a workspace in PostgreSQL; webhook data cannot enable either. The integration
+suite seeds synthetic scope and signs its own requests. No GitHub credentials
+are needed. The worker stages deliveries but does not create runs or post
+comments yet.

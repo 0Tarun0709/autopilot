@@ -1,6 +1,6 @@
 # Autopilot — implementation plan and project record
 
-**Status: M0 complete; next is M1.** The local toolchain, first policy check, PostgreSQL migrations and transactional queue foundation are verified. No API, worker or GitHub integration exists yet. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
+**Status: M1 in progress.** The local foundation and signed webhook intake are verified. The worker stages deliveries only; it does not authorize runs or write to GitHub. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
 
 ## 1. Start here on every task
 
@@ -20,16 +20,18 @@ Build a standalone service that notices eligible issues, investigates them and o
 
 | Field | Current value |
 |---|---|
-| Current milestone | M1 — signed issue to durable acknowledgment (not started) |
-| Next change | Add API and worker entry points, normalize events, verify signatures, deduplicate deliveries and persist authorized scope. |
+| Current milestone | M1 — signed issue to durable acknowledgment |
+| Next change | Check current actor permissions, implement eligibility and revocation rules, and prevent stale or unauthorized dispatch. |
 | Completed gates | M0 — local foundation. |
 | Blockers | None for offline M1 work. Live integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: all four offline checks and the disposable PostgreSQL integration suite passed in a fresh temporary copy. |
+| Last verified | 2026-12-19: all four offline checks and the disposable PostgreSQL integration suite passed with signed synthetic webhook fixtures. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
 - M0 item 1 · 2026-12-19 · `pnpm install --offline --frozen-lockfile` (warm store), `pnpm build && pnpm lint && pnpm format:check && pnpm test` · clean copy passed, and inverting the enablement predicate in that copy made the disabled-repository test fail · policy unit only; workflow wiring was not verified.
 - M0 · 2026-12-19 · `pnpm install --offline --frozen-lockfile` (warm store), `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · fresh copy passed; PostgreSQL 18.7 applied, reversed and reapplied the SQL migration, and verified that a run and its pg-boss job commit or roll back together. Removing the transaction adapter made both integration tests fail; disposable volumes were removed · worker recovery and workflow wiring are later gates.
+
+- M1 item 1 · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · verifies signature on exact bytes, input rejection, scope isolation, concurrent deduplication, retry after enqueue failure, and idempotent staging · current GitHub permissions, lifecycle decisions and acknowledgment remain unverified.
 
 ## 2. Architecture and design decisions
 
@@ -257,7 +259,7 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M1 — Signed issue to durable acknowledgment
 
-- [ ] Add API and worker entry points. Normalize GitHub installation, issue and comment events. Verify signatures, reject invalid input, deduplicate deliveries and persist authorized scope.
+- [x] Add API and worker entry points. Normalize GitHub installation, issue and comment events. Verify signatures, reject invalid input, deduplicate deliveries and persist authorized scope.
 - [ ] Implement trusted defaults, current permission checks, `issues.opened`, authorized labels, `@autopilot fix`, closure and installation/repository removal. Ignore bot loops and PR comments masquerading as issue commands.
 - [ ] Maintain one recoverable status comment. Test using recorded synthetic payloads and a fake GitHub adapter. Document development App permissions: metadata read, issues read/write, contents read initially; defer publishing rights.
 
