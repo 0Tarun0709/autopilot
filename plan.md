@@ -21,7 +21,7 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
-| Next change | Connect the engineering lease to the Pi worker and model broker so every forwarded request is durably reserved. Persist stage evidence and usage on cancellation; keep publication disabled. |
+| Next change | Select and authorize a historical bug and its pre-fix commit for an opt-in local-model run. Complete the remaining M4 controls and exit checks without publication. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
 | Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
 | Last verified | 2026-12-19: the local Pi model investigated the coupon fixture, produced a sealed candidate in a separate session, and passed a clean Docker check. |
@@ -66,6 +66,10 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M4 general role handoff · `pnpm test:sandbox` exercises fresh investigator and implementer Pi sessions with synthetic inference and real Docker. A fabricated evidence ID stops before implementation. A valid reproduction observation from the pinned locale base reaches a separate implementer, which stages a scoped edit. Independent Docker checks exercise two inputs against the sealed tree; the dirty host checkout stays unchanged. Usage is measured from test responses, not a real provider. Durable dispatch, usage on failure, and an authorized historical-bug run remain open.
 
 - M4 dispatch persistence slice · `pnpm test:integration` applied, reversed and reapplied the engineering SQL migration; all 16 PostgreSQL cases passed. Only explicitly opted-in actionable runs can claim engineering work. Concurrent claims, backend identity across retries, consumed request reservations, and stale or canceled completion fencing were tested. The Pi worker and broker do not consume these leases yet. Cancellation preserves reservation counts but not stage usage or observations. No historical run or M4 exit gate passed.
+
+- M4 leased request broker · `pnpm test` and `pnpm test:integration` passed. The explicit fixture dispatcher checks the frozen base, uses the existing local model environment settings, and reserves each forwarded request in PostgreSQL. A Pi session against synthetic inference attempted a second request after exhausting its one-request cap; only one request reached the upstream and no candidate was accepted. Successful leased dispatch against Docker, cancellation evidence and usage, and the authorized historical run are still open.
+
+- M4 leased engineering end-to-end · `pnpm test:integration` and `pnpm test:engineering` passed. The reversible stage-audit migration preserves bounded observations and available token usage for a canceled attempt without accepting a candidate. An expired, exhausted attempt reconciles to `quota_exhausted`. With synthetic inference, real PostgreSQL and Docker, five reserved requests produced one stored locale candidate; independent checks verified the sealed tree and the host checkout stayed unchanged. This is not a historical or live model run. Process-death telemetry beyond reservations and continuous revocation monitoring are not proven.
 
 ## 2. Architecture and design decisions
 
