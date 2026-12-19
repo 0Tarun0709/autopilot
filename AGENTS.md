@@ -6,4 +6,5 @@ Read `plan.md` before changing code. It is the standalone implementation referen
 - Keep changes small and test the failure path. Update the progress record and checkboxes with actual evidence. Never mark a live gate passed using mocks.
 - Keep default tests offline. No paid runs, external writes, cloud provisioning or live credentials without authorization.
 - Preserve isolated execution, candidate-specific review and verification, and draft-only publication. Never merge automatically.
+- Always add doc string, function desctiption, file description( at top for this), and calss description everything, so that use/reviewer can understsnd easily.
 - `pi-autofix` is historical context, not a dependency. Do not change sibling projects as part of Autopilot work.
