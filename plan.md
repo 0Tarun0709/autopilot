@@ -1,6 +1,6 @@
 # Autopilot — implementation plan and project record
 
-**Status: M1 complete; next is M2.** Signed webhook intake, pending-run eligibility, revocation, and acknowledgment recovery are verified locally with PostgreSQL and a fake GitHub adapter. No coding execution or PR publishing is wired. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
+**Status: M2 in progress.** Frozen run inputs and triage lease fencing are verified locally; the worker does not dispatch M2 tasks yet. Signed webhook intake, pending-run eligibility, revocation, and acknowledgment recovery are verified locally with PostgreSQL and a fake GitHub adapter. No coding execution or PR publishing is wired. Hosting is undecided. This document is the project’s implementation reference, not a description of shipped features.
 
 ## 1. Start here on every task
 
@@ -20,11 +20,11 @@ Build a standalone service that notices eligible issues, investigates them and o
 
 | Field | Current value |
 |---|---|
-| Current milestone | M2 — complete offline workflow before real agents (not started) |
-| Next change | Persist frozen runs, task leases, artifacts, immutable candidates, and typed terminal reasons. |
+| Current milestone | M2 — complete offline workflow before real agents |
+| Next change | Persist bounded artifacts, immutable candidates and typed terminal reasons; wire expiry and recovery into the offline worker. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline). |
 | Blockers | None for offline M2 work. Live integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, and 10 PostgreSQL integration tests passed. |
+| Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, and 14 PostgreSQL integration tests passed. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
@@ -34,6 +34,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M1 item 1 · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · verifies signature on exact bytes, input rejection, scope isolation, concurrent deduplication, retry after enqueue failure, and idempotent staging · current GitHub permissions, lifecycle decisions and acknowledgment remain unverified.
 
 - M1 · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · signed synthetic replays against PostgreSQL and a fake GitHub adapter verified one pending run and one comment, lost-response recovery, no blind recreate, current eligibility, bot/PR exclusion, and closure or revocation fencing · live GitHub App interoperability and executing pending runs remain unverified.
+
+- M2 snapshot and lease slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:integration` · a pending run cannot claim triage before snapshot sealing; concurrent claims, heartbeat expiry, token rotation, retry limits, duplicate completions, deadline, closure and revocation were exercised in PostgreSQL · no worker dispatch, artifact storage or terminal-state reconciliation yet.
 
 ## 2. Architecture and design decisions
 
