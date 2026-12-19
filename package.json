@@ -11,14 +11,23 @@
     "build": "tsc",
     "lint": "eslint .",
     "test": "pnpm build && node --test \"dist/test/**/*.test.js\"",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "db:migrate": "node-pg-migrate up",
+    "db:rollback": "node-pg-migrate down --count 1",
+    "test:integration": "pnpm build && sh scripts/test-integration.sh"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
     "eslint": "10.17.0",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0"
+  },
+  "dependencies": {
+    "node-pg-migrate": "9.0.1",
+    "pg": "8.23.1",
+    "pg-boss": "12.43.0"
   }
 }

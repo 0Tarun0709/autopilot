@@ -1,0 +1,38 @@
+#!/bin/sh
+# Exercise migrations and queue transactions on a disposable Compose database.
+set -eu
+
+scratch=$(mktemp -d)
+project="autopilot-test-$(basename "$scratch" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')"
+rmdir "$scratch"
+
+# Scope every Compose operation to this test invocation.
+compose() {
+  docker compose -p "$project" -f compose.yaml "$@"
+}
+
+# Remove test resources while preserving the test exit status.
+cleanup() {
+  status=$?
+  trap - EXIT
+  compose down --volumes || exit 1
+  exit "$status"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+compose up --detach --wait --wait-timeout 90 --pull never
+address=$(compose port postgres 5432)
+export DATABASE_URL="postgresql://autopilot:local-dev-only@$address/autopilot"
+pnpm db:migrate
+pnpm db:rollback
+table_exists=$(compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 \
+  -U autopilot -d autopilot -c "SELECT to_regclass('public.runs') IS NOT NULL")
+if [ "$table_exists" != f ]; then
+  printf '%s\n' 'Down migration did not remove public.runs' >&2
+  exit 1
+fi
+pnpm db:migrate
+node --test dist/integration/*.integration.js
