@@ -37,10 +37,24 @@ export function enableEngineering(pool: Pool, key: RunKey, pin: Pin) {
 }
 
 /** Claims a whole fixture attempt, retaining identity and reservations across restarts. */
-export function claimEngineering(pool: Pool, key: RunKey, backend: Backend) {
+export function claimEngineering(
+  pool: Pool,
+  key: RunKey,
+  backend: Backend,
+  expectedBase?: string,
+) {
   return inTransaction(pool, async (client) => {
     const pending = await lockPending(client, key);
     if (!pending) return null;
+    await client.query(
+      `UPDATE engineering_dispatch d SET lease_token=NULL, lease_until=NULL,
+       result=jsonb_build_object('outcome', CASE WHEN s.deadline<=statement_timestamp() THEN 'deadline'
+         WHEN d.requests_used>=d.request_budget THEN 'quota_exhausted' ELSE 'lease_exhausted' END)
+       FROM run_snapshots s WHERE d.run_id=$1 AND s.run_id=d.run_id AND s.issue_revision=$2
+         AND d.result IS NULL AND (d.lease_until IS NULL OR d.lease_until<=statement_timestamp())
+         AND (s.deadline<=statement_timestamp() OR d.requests_used>=d.request_budget OR d.execution>=3)`,
+      [key.runId, pending.revision],
+    );
     const token = randomUUID();
     const {
       rows: [row],
@@ -54,11 +68,24 @@ export function claimEngineering(pool: Pool, key: RunKey, backend: Backend) {
          lease_until=least(s.deadline, statement_timestamp()+interval '90 seconds')
        FROM run_snapshots s WHERE d.run_id=$1 AND s.run_id=d.run_id AND s.issue_revision=$5
          AND s.deadline>statement_timestamp() AND d.backend=$3 AND d.image=$4
+         AND ($6::text IS NULL OR s.base_sha=$6)
          AND d.result IS NULL AND d.execution<3 AND d.requests_used<d.request_budget
          AND (d.lease_until IS NULL OR d.lease_until<=statement_timestamp())
        RETURNING d.execution,s.base_sha,d.investigate_guidance,d.implement_guidance`,
-      [key.runId, token, backend.provider, backend.image, pending.revision],
+      [
+        key.runId,
+        token,
+        backend.provider,
+        backend.image,
+        pending.revision,
+        expectedBase ?? null,
+      ],
     );
+    if (row)
+      await client.query(
+        `INSERT INTO engineering_attempts (token,run_id,execution) VALUES ($1,$2,$3)`,
+        [token, key.runId, row.execution],
+      );
     return row
       ? {
           token,
@@ -71,6 +98,26 @@ export function claimEngineering(pool: Pool, key: RunKey, backend: Backend) {
         }
       : null;
   });
+}
+
+/** Records bounded telemetry for a real attempt even after cancellation or lease rotation. */
+export async function recordEngineeringStage(
+  pool: Pool,
+  key: RunKey,
+  token: string,
+  role: "investigate" | "implement",
+  audit: Record<string, unknown>,
+) {
+  const payload = JSON.stringify(audit);
+  if (Buffer.byteLength(payload) > 15000)
+    throw new Error("Oversized engineering audit");
+  await pool.query(
+    `INSERT INTO engineering_stage_audit (token,role,payload)
+    SELECT a.token,$4,$5::jsonb FROM engineering_attempts a JOIN github_issue_work w USING (run_id)
+    JOIN github_installations i ON i.id=w.installation_id
+    WHERE a.token=$1 AND a.run_id=$2 AND i.workspace_id=$3 ON CONFLICT DO NOTHING`,
+    [token, key.runId, key.workspaceId, role, payload],
+  );
 }
 
 /** Applies a mutation only under a live lease for the same pending issue revision. */

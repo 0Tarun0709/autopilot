@@ -19,6 +19,7 @@
     "test:integration": "pnpm build && sh scripts/test-integration.sh",
     "sandbox:preflight": "node --env-file-if-exists=.env dist/src/bin/sandbox-preflight.js",
     "test:sandbox": "pnpm build && node --test \"dist/integration/sandbox/*.sandbox.js\"",
+    "test:engineering": "pnpm build && sh scripts/test-integration.sh dist/integration/workflow/engineering.e2e.js",
     "test:e2e": "pnpm build && sh scripts/test-integration.sh dist/integration/workflow/offline.e2e.js"
   },
   "devDependencies": {

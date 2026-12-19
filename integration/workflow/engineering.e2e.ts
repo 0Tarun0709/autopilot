@@ -1,13 +1,23 @@
 /** Exercises two fresh general Pi sessions with fake inference and real Docker. */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { engineerFixture } from "../../src/engines/pi/fixture-engineering.js";
+import pg from "pg";
+import { enableEngineering } from "../../src/db/engineering-dispatch.js";
+import { ensurePending } from "../../src/db/issue-work.js";
+import {
+  claimTriage,
+  completeTriage,
+  freezeRun,
+} from "../../src/db/run-leases.js";
+import { inTransaction } from "../../src/db/run-queue.js";
+import { runEngineeringFixture } from "../../src/workflow/engineering-fixture.js";
+import type { SealedCandidate } from "../../src/sandbox/candidate.js";
 import { roleGuidance } from "../../src/engines/pi/role-guidance.js";
 import { verifyCandidate } from "../../src/sandbox/candidate.js";
 import { prepareFixtureBackend } from "../../src/sandbox/provider.js";
@@ -36,6 +46,8 @@ function answer(value: object) {
 
 test("validates task evidence before a fresh implementer seals the locale fix", async () => {
   const root = await mkdtemp(join(tmpdir(), "autopilot-engineering-"));
+  assert.ok(process.env.DATABASE_URL, "Run pnpm test:engineering");
+  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   const requests: string[] = [];
   const report = {
     expected: "fr",
@@ -77,9 +89,7 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
     const addr = server.address();
     assert.ok(addr && typeof addr !== "string");
     const cwd = join(root, "repo");
-    const agentDir = join(root, "agent");
     await mkdir(join(cwd, "src"), { recursive: true });
-    await mkdir(agentDir);
     /** Executes Git setup in the synthetic repository. */
     function git(...args: string[]) {
       return execFileSync(
@@ -103,24 +113,55 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
     git("commit", "-qm", "locale fixture");
     const commit = git("rev-parse", "HEAD");
     await writeFile(path, "echo dirty\n");
-    const modelsPath = join(agentDir, "models.json");
-    await writeFile(
-      modelsPath,
-      JSON.stringify({
-        providers: {
-          fixture: {
-            api: "openai-completions",
-            apiKey: "synthetic",
-            baseUrl: `http://127.0.0.1:${addr.port}/v1`,
-            models: [{ id: "fixture" }],
-          },
-        },
-      }),
+    const backend = await prepareFixtureBackend("docker");
+    const guidance = {
+      investigate: (await roleGuidance("investigate", "engineering")).digest,
+      implement: (await roleGuidance("implement", "engineering")).digest,
+    };
+    const workspaceId = randomUUID();
+    const scope = { installationId: 8021, repositoryId: 8022 };
+    await pool.query(
+      "INSERT INTO github_installations (id,workspace_id,enabled) VALUES ($1,$2,true)",
+      [scope.installationId, workspaceId],
     );
-    const modelRuntime = await ModelRuntime.create({
-      authPath: join(agentDir, "auth.json"),
-      modelsPath,
-    });
+    await pool.query(
+      "INSERT INTO github_repositories (installation_id,id,enabled) VALUES ($1,$2,true)",
+      [scope.installationId, scope.repositoryId],
+    );
+    /** Creates and authorizes one frozen fixture run. */
+    async function setup(issueNumber: number) {
+      assert.ok(
+        await inTransaction(pool, (client) =>
+          ensurePending(client, { ...scope, issueNumber }, "fixture"),
+        ),
+      );
+      const { rows } = await pool.query<{ run_id: string }>(
+        "SELECT run_id FROM github_issue_work WHERE installation_id=$1 AND repository_id=$2 AND issue_number=$3",
+        [scope.installationId, scope.repositoryId, issueNumber],
+      );
+      const key = { workspaceId, runId: rows[0].run_id };
+      assert.ok(
+        await freezeRun(pool, key, {
+          issueRevision: "fixture",
+          baseSha: commit,
+          policy: { version: "fixture" },
+          verification: ["locale"],
+          environment: "fixture",
+        }),
+      );
+      const triage = await claimTriage(pool, key);
+      assert.ok(
+        triage && (await completeTriage(pool, key, triage.token, "actionable")),
+      );
+      assert.ok(
+        await enableEngineering(pool, key, {
+          backend,
+          guidance,
+          requestBudget: 6,
+        }),
+      );
+      return key;
+    }
     const options = {
       fixture: {
         cwd,
@@ -129,43 +170,55 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
         allowedPaths: ["src/locale.sh"],
         recipes: { refresh: "sh src/locale.sh fr" },
       },
-      session: {
-        agentDir,
-        modelRuntime,
-        model: modelRuntime.getModel("fixture", "fixture"),
-      },
-      backend: await prepareFixtureBackend("docker"),
-      guidance: {
-        investigate: (await roleGuidance("investigate", "engineering")).digest,
-        implement: (await roleGuidance("implement", "engineering")).digest,
-      },
+      backend,
+      model: { provider: "fixture", model: "fixture", port: addr.port },
       signal: AbortSignal.timeout(30_000),
     };
-    assert.ok(options.session.model);
+    const invalid = await setup(1);
     await assert.rejects(
-      engineerFixture({
-        ...options,
-        session: {
-          ...options.session,
-          model: {
-            ...options.session.model,
-            baseUrl: "https://fixture.invalid/v1",
-          },
-        },
-      }),
-      /requires a loopback model endpoint/,
-    );
-    assert.equal(requests.length, 0);
-    await assert.rejects(
-      engineerFixture(options),
+      runEngineeringFixture(pool, invalid, options),
       /invalid or missing task evidence/,
     );
     assert.equal(requests.length, 1);
-    const result = await engineerFixture(options);
+    const key = await setup(2);
+    assert.equal(
+      await runEngineeringFixture(pool, key, options),
+      "candidate_proposed",
+    );
+    assert.equal(
+      await runEngineeringFixture(pool, key, options),
+      "not_claimed",
+    );
+    const {
+      rows: [row],
+    } = await pool.query<{
+      requests_used: number;
+      result: {
+        candidate: SealedCandidate;
+        evidence: { output: string }[];
+        usage: {
+          investigate: { input: number };
+          implement: { output: number };
+        };
+      };
+    }>(
+      "SELECT requests_used,result FROM engineering_dispatch WHERE run_id=$1",
+      [key.runId],
+    );
+    const { result } = row;
+    assert.equal(row.requests_used, 5);
     assert.equal(result.evidence[0]?.output, "en\n");
     assert.ok(
       result.usage.investigate.input > 0 && result.usage.implement.output > 0,
     );
+    const audit = await pool.query(
+      "SELECT role FROM engineering_stage_audit JOIN engineering_attempts USING (token) WHERE run_id=$1 ORDER BY role",
+      [key.runId],
+    );
+    assert.deepEqual(audit.rows, [
+      { role: "implement" },
+      { role: "investigate" },
+    ]);
     assert.equal(requests.length, replies.length);
     assert.doesNotMatch(requests[3], /call_repro/);
     assert.match(requests[3], /Validated investigation data/);
@@ -182,6 +235,7 @@ test("validates task evidence before a fresh implementer seals the locale fix", 
   } finally {
     server.close();
     server.closeAllConnections();
+    await pool.end();
     await rm(root, { recursive: true, force: true });
   }
 });

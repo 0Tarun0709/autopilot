@@ -33,6 +33,8 @@ export async function engineerFixture({
   backend,
   guidance,
   signal,
+  redact,
+  onStage,
 }: {
   fixture: {
     cwd: string;
@@ -45,6 +47,11 @@ export async function engineerFixture({
   backend: Awaited<ReturnType<typeof prepareFixtureBackend>>;
   guidance: { investigate: string; implement: string };
   signal: AbortSignal;
+  redact?: readonly string[];
+  onStage?: (
+    role: "investigate" | "implement",
+    audit: Record<string, unknown>,
+  ) => Promise<void>;
 }) {
   if (!session.model) throw new Error("Expected a configured fixture model");
   const endpoint = new URL(session.model.baseUrl);
@@ -57,7 +64,12 @@ export async function engineerFixture({
     throw new Error("Fixture engineering requires a loopback model endpoint");
   }
   const stop = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
-  const task = { ...fixture, signal: stop, runReadOnly: backend.runReadOnly };
+  const task = {
+    ...fixture,
+    signal: stop,
+    redact,
+    runReadOnly: backend.runReadOnly,
+  };
   const reader = investigatorTools(task);
 
   /** Disposes every role session and rejects incomplete or canceled model output. */
@@ -65,6 +77,7 @@ export async function engineerFixture({
     role: "investigate" | "implement",
     tools: Parameters<typeof createEngineeringSession>[0]["tools"],
     input: string,
+    observations: typeof reader.observations,
   ) {
     stop.throwIfAborted();
     const active = await createEngineeringSession({
@@ -78,6 +91,8 @@ export async function engineerFixture({
       void active.abort();
     };
     stop.addEventListener("abort", abort, { once: true });
+    let outcome = "incomplete";
+    const usage = { input: 0, output: 0 };
     try {
       stop.throwIfAborted();
       await active.prompt(input);
@@ -88,16 +103,27 @@ export async function engineerFixture({
       const output = active.getLastAssistantText() ?? "";
       if (Buffer.byteLength(output) > 4096)
         throw new Error("Oversized fixture role output");
-      const usage = { input: 0, output: 0 };
+      const result: unknown = JSON.parse(output);
+      outcome = "response_received";
+      return { result, usage };
+    } finally {
       for (const message of active.messages)
         if (message.role === "assistant") {
           usage.input += message.usage.input;
           usage.output += message.usage.output;
         }
-      return { result: JSON.parse(output) as unknown, usage };
-    } finally {
       stop.removeEventListener("abort", abort);
       active.dispose();
+      // Keep evidence identifiers even when raw output would exceed audit limits.
+      await onStage?.(role, {
+        outcome: stop.aborted ? "canceled" : outcome,
+        usage,
+        observations: observations().map(({ output, target, ...item }) => ({
+          ...item,
+          target: target.slice(0, 100),
+          output: output.slice(0, 160),
+        })),
+      });
     }
   }
 
@@ -110,6 +136,7 @@ export async function engineerFixture({
     "investigate",
     [...reader.tools],
     `Task data: ${context}\nReturn only JSON with expected, observed, evidenceIds, hypotheses and unknowns. Use run_reproduction to measure the reported behavior.`,
+    reader.observations,
   );
   const report = investigation.parse(inspected.result);
   const observed = reader.observations();
@@ -136,6 +163,7 @@ export async function engineerFixture({
     "implement",
     [implementationReader.tools[0], editor.tool],
     `Task data: ${context}\nApproved edit paths: ${JSON.stringify(fixture.allowedPaths)}\nValidated investigation data: ${JSON.stringify({ report, evidence })}\nRead the pinned file, then stage an edit. Return only JSON with changed and limitations.`,
+    implementationReader.observations,
   );
   const summary = implementation.parse(written.result);
   const candidate = await editor.seal();

@@ -1,6 +1,7 @@
 /** Exercises snapshot sealing and lease fencing against disposable PostgreSQL. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import {
@@ -17,6 +18,8 @@ import {
   heartbeatTriage,
 } from "../../src/db/run-leases.js";
 import { inTransaction } from "../../src/db/run-queue.js";
+import { roleGuidance } from "../../src/engines/pi/role-guidance.js";
+import { runEngineeringFixture } from "../../src/workflow/engineering-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(
@@ -225,6 +228,189 @@ test("issue cancellation fences engineering dispatch and further model reservati
     false,
   );
   assert.equal(await claimEngineering(pool, key, backend), null);
+});
+
+test("engineering Pi dispatch stops at the persisted request cap", async () => {
+  const key = await pending(22);
+  const backend = {
+    provider: "fixture",
+    image: "fixture-image",
+    /** Supplies a synthetic read result without invoking Docker. */
+    async runReadOnly() {
+      return { outcome: "exited" as const, code: 0, output: "en\n" };
+    },
+    /** The exhausted investigator must never reach implementation. */
+    async sealEdit(): Promise<never> {
+      throw new Error("Unexpected edit");
+    },
+  };
+  assert.ok(await freezeRun(pool, key, snapshot));
+  const triage = await claimTriage(pool, key);
+  assert.ok(
+    triage && (await completeTriage(pool, key, triage.token, "actionable")),
+  );
+  assert.ok(
+    await enableEngineering(pool, key, {
+      backend,
+      requestBudget: 1,
+      guidance: {
+        investigate: (await roleGuidance("investigate", "engineering")).digest,
+        implement: (await roleGuidance("implement", "engineering")).digest,
+      },
+    }),
+  );
+  let hits = 0;
+  const upstream = createServer((req, res) => {
+    req.resume();
+    hits++;
+    const choice = {
+      index: 0,
+      delta: {
+        tool_calls: [
+          {
+            index: 0,
+            id: "call_probe",
+            type: "function",
+            function: {
+              name: "run_reproduction",
+              arguments: '{"recipe":"refresh"}',
+            },
+          },
+        ],
+      },
+      finish_reason: "tool_calls",
+    };
+    res
+      .writeHead(200, { "content-type": "text/event-stream" })
+      .end(
+        `data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0, model: "fixture", choices: [choice], usage: { prompt_tokens: 40, completion_tokens: 10, total_tokens: 50 } })}\n\ndata: [DONE]\n\n`,
+      );
+  });
+  try {
+    await new Promise<void>((resolve) =>
+      upstream.listen(0, "127.0.0.1", resolve),
+    );
+    const address = upstream.address();
+    assert.ok(address && typeof address !== "string");
+    const options = {
+      backend,
+      fixture: {
+        cwd: "/unused",
+        commit: snapshot.baseSha,
+        issue: "Refresh loses locale",
+        recipes: { refresh: "approved-recipe" },
+        allowedPaths: [],
+      },
+      model: { provider: "fixture", model: "fixture", port: address.port },
+      signal: AbortSignal.timeout(20_000),
+    };
+    assert.equal(
+      await runEngineeringFixture(pool, key, {
+        ...options,
+        fixture: { ...options.fixture, commit: "b".repeat(40) },
+      }),
+      "not_claimed",
+    );
+    assert.equal(hits, 0);
+    await assert.rejects(
+      runEngineeringFixture(pool, key, options),
+      /Incomplete fixture role output/,
+    );
+    const { rows } = await pool.query(
+      "SELECT requests_used,result FROM engineering_dispatch WHERE run_id=$1",
+      [key.runId],
+    );
+    assert.deepEqual(rows, [{ requests_used: 1, result: null }]);
+    assert.equal(hits, 1);
+    await pool.query(
+      "UPDATE engineering_dispatch SET lease_until=statement_timestamp() WHERE run_id=$1",
+      [key.runId],
+    );
+    assert.equal(
+      await runEngineeringFixture(pool, key, options),
+      "not_claimed",
+    );
+    assert.deepEqual(
+      (
+        await pool.query(
+          "SELECT result FROM engineering_dispatch WHERE run_id=$1",
+          [key.runId],
+        )
+      ).rows,
+      [{ result: { outcome: "quota_exhausted" } }],
+    );
+
+    const cancelKey = await pending(23);
+    assert.ok(await freezeRun(pool, cancelKey, snapshot));
+    const cancelTriage = await claimTriage(pool, cancelKey);
+    assert.ok(
+      cancelTriage &&
+        (await completeTriage(
+          pool,
+          cancelKey,
+          cancelTriage.token,
+          "actionable",
+        )),
+    );
+    assert.ok(
+      await enableEngineering(pool, cancelKey, {
+        backend,
+        requestBudget: 3,
+        guidance: {
+          investigate: (await roleGuidance("investigate", "engineering"))
+            .digest,
+          implement: (await roleGuidance("implement", "engineering")).digest,
+        },
+      }),
+    );
+    const controller = new AbortController();
+    await assert.rejects(
+      runEngineeringFixture(pool, cancelKey, {
+        ...options,
+        signal: controller.signal,
+        backend: {
+          ...backend,
+          async runReadOnly() {
+            await cancelIssue(
+              pool,
+              { ...scope, issueNumber: 23 },
+              "issue_closed",
+            );
+            controller.abort();
+            return {
+              outcome: "canceled",
+              code: null,
+              output: "must not persist partial output",
+            };
+          },
+        },
+      }),
+      { name: "AbortError" },
+    );
+    const audit = await pool.query(
+      `SELECT role,payload FROM engineering_stage_audit JOIN engineering_attempts USING (token) WHERE run_id=$1`,
+      [cancelKey.runId],
+    );
+    assert.equal(audit.rows.length, 1);
+    assert.equal(audit.rows[0].role, "investigate");
+    assert.equal(audit.rows[0].payload.outcome, "canceled");
+    assert.deepEqual(audit.rows[0].payload.usage, { input: 40, output: 10 });
+    assert.equal(audit.rows[0].payload.observations[0].outcome, "canceled");
+    assert.equal(audit.rows[0].payload.observations[0].output, "");
+    assert.deepEqual(
+      (
+        await pool.query(
+          "SELECT requests_used,result FROM engineering_dispatch WHERE run_id=$1",
+          [cancelKey.runId],
+        )
+      ).rows,
+      [{ requests_used: 1, result: null }],
+    );
+    assert.equal(hits, 2);
+  } finally {
+    upstream.close();
+    upstream.closeAllConnections();
+  }
 });
 
 test("deadline, issue closure, and repository revocation fence active leases", async () => {
