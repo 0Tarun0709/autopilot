@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
+import {
+  claimEngineering,
+  completeEngineering,
+  enableEngineering,
+  reserveEngineeringRequest,
+} from "../../src/db/engineering-dispatch.js";
 import { cancelIssue, ensurePending, revoke } from "../../src/db/issue-work.js";
 import {
   claimTriage,
@@ -132,6 +138,93 @@ test("expired leases cannot be reclaimed after three executions", async () => {
     );
   }
   assert.equal(await claimTriage(pool, key), null);
+});
+
+test("engineering survives a restart without moving backend or refunding reserved requests", async () => {
+  const key = await pending(20);
+  const backend = { provider: "docker", image: "fixture-image" };
+  const pin = {
+    backend,
+    guidance: { investigate: "a".repeat(64), implement: "b".repeat(64) },
+    requestBudget: 2,
+  };
+  assert.ok(await freezeRun(pool, key, snapshot));
+  assert.equal(await enableEngineering(pool, key, pin), false);
+  const triage = await claimTriage(pool, key);
+  assert.ok(triage);
+  assert.ok(await completeTriage(pool, key, triage.token, "actionable"));
+  assert.ok(await enableEngineering(pool, key, pin));
+  assert.equal(
+    await enableEngineering(pool, key, { ...pin, requestBudget: 32 }),
+    false,
+  );
+  const [first, competing] = await Promise.all([
+    claimEngineering(pool, key, backend),
+    claimEngineering(pool, key, backend),
+  ]);
+  const active = first ?? competing;
+  assert.ok(active);
+  assert.ok(!first || !competing);
+  assert.equal(active.base, snapshot.baseSha);
+  assert.deepEqual(active.guidance, pin.guidance);
+  assert.ok(await reserveEngineeringRequest(pool, key, active.token));
+  await pool.query(
+    "UPDATE engineering_dispatch SET lease_until=statement_timestamp() WHERE run_id=$1",
+    [key.runId],
+  );
+  assert.equal(
+    await claimEngineering(pool, key, { ...backend, image: "changed" }),
+    null,
+  );
+  assert.equal(
+    await completeEngineering(pool, key, active.token, { invalid: true }),
+    false,
+  );
+  const retry = await claimEngineering(pool, key, backend);
+  assert.ok(retry);
+  assert.equal(retry.execution, 2);
+  assert.notEqual(retry.token, active.token);
+  assert.ok(await reserveEngineeringRequest(pool, key, retry.token));
+  assert.equal(await reserveEngineeringRequest(pool, key, retry.token), false);
+  assert.ok(
+    await completeEngineering(pool, key, retry.token, {
+      outcome: "quota_exhausted",
+    }),
+  );
+  assert.equal(await completeEngineering(pool, key, retry.token, {}), false);
+  const { rows } = await pool.query(
+    "SELECT requests_used,result FROM engineering_dispatch WHERE run_id=$1",
+    [key.runId],
+  );
+  assert.deepEqual(rows, [
+    { requests_used: 2, result: { outcome: "quota_exhausted" } },
+  ]);
+});
+
+test("issue cancellation fences engineering dispatch and further model reservations", async () => {
+  const key = await pending(21);
+  assert.ok(await freezeRun(pool, key, snapshot));
+  const triage = await claimTriage(pool, key);
+  assert.ok(triage);
+  assert.ok(await completeTriage(pool, key, triage.token, "actionable"));
+  const backend = { provider: "docker", image: "fixture-image" };
+  assert.ok(
+    await enableEngineering(pool, key, {
+      backend,
+      guidance: { investigate: "a".repeat(64), implement: "b".repeat(64) },
+      requestBudget: 2,
+    }),
+  );
+  const claim = await claimEngineering(pool, key, backend);
+  assert.ok(claim);
+  assert.ok(await reserveEngineeringRequest(pool, key, claim.token));
+  await cancelIssue(pool, { ...scope, issueNumber: 21 }, "issue_closed");
+  assert.equal(await reserveEngineeringRequest(pool, key, claim.token), false);
+  assert.equal(
+    await completeEngineering(pool, key, claim.token, { outcome: "verified" }),
+    false,
+  );
+  assert.equal(await claimEngineering(pool, key, backend), null);
 });
 
 test("deadline, issue closure, and repository revocation fence active leases", async () => {
