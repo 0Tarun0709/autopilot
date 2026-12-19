@@ -21,9 +21,9 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M3 — real local execution boundary (in progress) |
-| Next change | Verify cleanup across a Docker host restart, then extract and seal changes independently. |
+| Next change | Verify orphan cleanup across a Docker host restart on an isolated test host. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow. |
-| Blockers | None known for local M3 work. Live integration requires an authorized test installation later. |
+| Blockers | The available Docker Desktop daemon is shared; the restart gate requires an isolated test host. Live integration requires an authorized test installation later. |
 | Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, 14 PostgreSQL integration tests and 3 offline end-to-end tests passed. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
@@ -40,6 +40,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M2 · 2026-12-19 · `pnpm test:e2e` · only coupon candidate 3 reached the local recording publisher, once; killing and restarting the fixture worker preserved committed outputs. Concurrent gate completions, wrong-tree and duplicate results, expired leases, cancellation and budget exhaustion were exercised in PostgreSQL · the offline worker polls durable task rows committed with each transition; no real repository execution, model calls or remote publication were tested.
 
 - M3 sandbox slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:sandbox` · five real Docker tests verified pinned snapshot content, lack of host checkout/credential access, resource limits, rejected symlinks, capped output, timeout and cleanup after cancellation or runner death · Docker host restart, patch sealing, and independent verification are unverified.
+
+- M3 sealing and verification slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:sandbox` · 5 unit tests and 8 Docker suite cases passed; sealed additions and edits reconstructed to the same tree, reviewer writes were denied, verifier writes were disposable, unsupported changes were rejected, and baseline failure, candidate failure, timeout and Docker unavailability were distinguished · isolated Docker host restart remains unverified; M3 is open.
 
 ## 2. Architecture and design decisions
 
@@ -103,7 +105,8 @@ entrypoints ───► workflow handlers ───► domain + policy
 | Replaceable execution | Start with deterministic fixtures, then embed the Pi TypeScript SDK (`@earendil-works/pi-coding-agent`) directly. Do not shell out to the Pi CLI or rebuild its agent loop. Independent review means a fresh session with read-only access, not necessarily a different vendor. |
 | Immutable candidates | Review, verification, repair history and publication refer to a specific base and exact proposed tree. Never transfer approval to edited or rebased code. |
 | Human control | Draft only. No merge, approval, deployment, automatic ready-for-review or silent fallback to a normal PR. |
-| Local first | Node.js LTS, strict TypeScript, pnpm, ESLint, Prettier, Node test runner, PostgreSQL and Docker Compose. Pin compatible versions at setup. Fastify, Octokit, Zod, pg, pg-boss and Pino enter when needed. |
+| Local first | Keep the existing Fastify API (Node.js/TypeScript, not Python FastAPI), Octokit, Zod, PostgreSQL and pg-boss. Use pnpm, ESLint, Prettier, Node test runner and Docker Compose. No second API stack or queue. |
+| Free by default | $0 mandatory software and service fees. The full core workflow must run on operator-owned hardware without paid accounts, metered cloud infrastructure or trial credits. See §3. |
 | Hosting deferred | Local development first. A persistent API, worker and durable store are required for unattended use. Where they run, the production isolation provider and model vendor remain open. |
 
 **Not in the first product:** arbitrary public workloads, dashboards, embeddings, autonomous task graphs, distributed editing, long-lived agent memory, microservices, Kubernetes or a custom workflow framework. Revisit only with a concrete failure or measured need. Never make auto-merge a side effect of scaling up.
@@ -247,6 +250,23 @@ Normalize data at boundaries. Keep contracts narrow: a coding operation returns 
 
 ## 3. Non-negotiable invariants
 
+### Free-first deployment and spending policy
+
+The **default spending cap is $0**. Keep the local path functional through every milestone. Hardware, electricity, storage and connectivity still cost resources. A live GitHub pilot needs an authorized repository with draft support and webhook connectivity; local tests use a recording publisher, not a real PR. Never count a simulated publication as the M6 live gate.
+
+| Capability | Required no-fee path | Optional alternatives |
+|---|---|---|
+| API, worker, queue and evidence | Local Fastify and worker processes, PostgreSQL, pg-boss and local storage | Managed hosting, database or object storage only with a documented self-hosted fallback. |
+| Agent execution | Pi SDK, reviewed Ponytail guidance and a compatible locally served model with suitable license and tool support. Evaluate Ollama first. | Hosted models and additional native harnesses are opt-in. A free SDK does not guarantee free inference. |
+| Isolation | Docker Engine on Linux for trusted fixtures. Do not require a paid Docker Desktop license. | Evaluate OpenSandbox for self-hosted execution and Unikraft or Modal for managed execution. Untrusted workloads remain disabled until isolation is proven. |
+| Integration and verification | GitHub App on an eligible free repository, Octokit and repository-native checks. No required paid CI runner. | Managed review, observability or evaluation products must not become publication prerequisites. |
+
+- No automatic paid upgrades, overages or fallback to a billable provider. Credentials alone are not consent. Require explicit operator authorization and a finite cap before any paid operation. If the allowance is exhausted or charges cannot be bounded, stop with a clear reason.
+- Free tiers are optional, not infrastructure guarantees. Recheck [Unikraft Hobby](https://unikraft.com/pricing), [Modal credits](https://modal.com/pricing) and [Vercel Sandbox limits](https://vercel.com/docs/vercel-sandbox/pricing) before a pilot. Confirm plan eligibility, egress controls, quota enforcement and cleanup. Do not depend on E2B or Daytona trial credits for continuing operation.
+- Before adopting a dependency, check the license for the intended use, including model weights and redistribution terms. Record the no-fee alternative and test it without cloud credentials. If the alternative cannot meet safety requirements, disable the feature rather than weakening isolation.
+
+### Workflow and security invariants
+
 - **Authorization precedes cost and writes.** Match installation, workspace, repository and actor using stable IDs and current permissions. Start with explicitly enabled repositories and trusted reporters. An outsider’s issue can be considered only after authorized maintainer action. Ignore self-generated events. An issue, comment, model response or repository instruction cannot grant authority.
 - **Freeze the inputs.** Capture the issue revision, base commit, effective policy, verification recipe and environment identity. Read `.autopilot.yml` only from the trusted base. Validate strictly; service and workspace restrictions override repository preferences. Missing required checks, invalid configuration or unknown permissions fail closed.
 - **Isolation is enforced, not prompted.** Treat issue text, source, dependencies, model output and logs as untrusted. Never execute repository code in the API, worker host or publisher. No host socket, host credentials, database access, production secrets or GitHub tokens inside repository execution. Broker model access outside untrusted commands. Deny network by default; allow only necessary scoped services. Destroy environments on every outcome; reap orphans.
@@ -346,12 +366,14 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 - [x] Materialize a pinned, credential-free source snapshot into a disposable local Docker environment for trusted fixtures only. Enforce resource, path, network, process and output limits. Test cleanup on cancellation and runner death.
 - [ ] Verify orphan cleanup across a Docker host restart on an isolated test host.
-- [ ] Extract and seal changes independently, including new files. Prove path/mode policy, protected-file rejection and byte limits. Build separate read-only review and writable disposable verification copies.
-- [ ] Implement real operator-defined checks, baseline comparison, bounded failure feedback and distinct timeout/infrastructure outcomes. Keep secret-bearing services out of the sandbox.
+- [x] Extract and seal changes independently, including new files. Prove path/mode policy, protected-file rejection and byte limits. Build separate read-only review and writable disposable verification copies.
+- [x] Implement real operator-defined checks, baseline comparison, bounded failure feedback and distinct timeout/infrastructure outcomes. Keep secret-bearing services out of the sandbox.
 
 **Exit:** `pnpm test:sandbox` uses real Docker and fixture code. Verify matching tree IDs, denied reviewer writes, no host credentials, rejected unsupported files, failed-check classification and eventual cleanup. Mocks do not pass this gate.
 
 ### M4 — Real investigation and coding, publication disabled
+
+- [ ] Prove the $0 path with a real local tool-capable model through Pi. Record model license, hardware needs and usage. Start from Pi’s [remote tool operations example](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/ssh.ts) rather than rebuilding the tools. Test that unavailable local inference and exhausted quotas cannot trigger a paid fallback.
 
 - [ ] Pin a compatible `@earendil-works/pi-coding-agent` release and implement the Pi SDK adapter described in §2.6 behind the same application contract as the fixture engine. Test resource isolation, tool scope, cancellation, session cleanup and usage reporting before enabling paid calls.
 - [ ] Reuse Pi sessions, built-in tools where isolated, event subscriptions and resource loading. Supply `investigate-issue` and `implement-fix`. With a fake provider, prove that repository and user-global extensions, skills and settings cannot leak into a run, and tools cannot access the worker host. Check redaction and cancellation without a paid call.
@@ -372,6 +394,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M6 — v0.1: controlled issue-to-draft pilot
 
+- [ ] Exercise the local model, sandbox and verifier through draft creation on an eligible free GitHub repository without paid services. Prefer Octokit’s [Git Database API](https://docs.github.com/en/rest/git/trees) to a publisher checkout. Evaluate Zizmor and actionlint as onboarding aids, not substitutes for human CI review.
+
 - [ ] Onboard one disposable repository with explicit authorization. Check draft support, branch protection, CI triggers, permissions and secrets. Enable scoped contents and pull-request write access only in the trusted publisher.
 - [ ] Implement publication intent, branch/tree verification, duplicate reconciliation, safe summaries and issue linking. Add failure injection after branch creation and after remote PR creation but before local persistence.
 - [ ] Run a live signed webhook through the entire path. Test revocation, issue closure and stale base just before publication. Document how to disable automation and clean up pilot resources.
@@ -379,6 +403,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 **Exit:** opening an eligible issue without manual dispatch produces one matching draft PR in the authorized test repository. Replaying delivery and recovering from ambiguous writes never duplicates it. A human inspects the diff and evidence. No auto-merge.
 
 ### M7 — v0.2: reliable teammate
+
+- [ ] Document and repeat the self-hosted setup without cloud keys. Before opting into managed compute, compare Unikraft and Modal against that baseline for isolation, networking, concurrent memory limits, cleanup and total cost per verified fix. Check whether Unikraft’s separate Network Shield instance fits the plan. Do not provision services without permission.
 
 - [ ] Add authorized `stop`, `status`, `retry`, clarification and approval handling. Support material issue edits and reopen events without churn. Reconcile missed deliveries, stranded tasks, abandoned sandboxes and uncertain publications.
 - [ ] Handle explicit maintainer requests to address PR feedback. Link a new run to the existing draft, pin its head, rerun all gates and update only an unchanged bot-owned branch. Stop on human edits or closed PRs.
@@ -388,6 +414,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 **Exit:** unattended controlled pilot survives service restarts, webhook downtime, competing workspaces, revoked access and provider outages. Commands and feedback cannot spawn duplicate work. Demonstrate recovery and deletion using test data.
 
 ### M8 — Evidence and rollout decision
+
+- [ ] Evaluate [Harbor](https://github.com/laude-institute/harbor) with local fixtures before building a benchmark runner. Keep evaluation tooling separate from production and compare the local model baseline with any explicitly authorized paid runs.
 
 - [ ] Grow the historical fixture set toward 20–30 representative bugs. Keep hidden tests and human fixes separate. Record base, model/version, settings, policy, checks, cost, latency and outcome for each run.
 - [ ] Compare coding alone, verification, investigation, independent review and bounded repair offline under comparable budgets. Never bypass production gates for an experiment. Inspect false successes manually.

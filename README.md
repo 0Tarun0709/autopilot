@@ -127,3 +127,14 @@ pinned Git commit into a private tmpfs, without mounting the host checkout or
 passing through credentials. The tests exercise Docker limits, cancellation,
 and cleanup after the host runner process is killed. They do not restart the
 Docker daemon or establish a production isolation boundary.
+
+The fixture workflow seals bounded text changes from the container workspace,
+then reconstructs the exact tree from the pinned base for independent review
+and verification. Review gets a read-only source copy; each verification check
+gets a fresh writable copy. Failed checks are compared against the unchanged
+base, and timeout or Docker infrastructure failures never count as a pass.
+The isolated Docker host restart gate is still open in `plan.md`. On a
+throwaway Docker host, start a long-running fixture, record its container ID,
+and restart the host while the fixture is live. After Docker is ready, verify
+that the recorded ID is gone (including stopped containers) and that a fresh
+`pnpm test:sandbox` run passes. Do not run this check on a shared daemon.
