@@ -21,10 +21,10 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
-| Next change | Complete the remaining M4 controls and qualify the separate local-model path. The hosted PockPi #8 run passed independent verification. |
+| Next change | Qualify the local end-to-end path on the synthetic locale fixture. Make its public recipe check both explicit and default inputs, and diagnose rejected edits before retrying. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
-| Blockers | The pinned Node sandbox now reproduces PockPi #8, but the local model timed out during implementation even with a temporary 170-second deadline. No candidate passed the independent check. Live GitHub integration requires an authorized test installation later. |
-| Last verified | 2026-12-19: the local Pi model investigated the coupon fixture, produced a sealed candidate in a separate session, and passed a clean Docker check. |
+| Blockers | Codex candidates passed independent checks for PockPi #8 and #10. The real local model reached implementation on the synthetic locale fixture but did not finish; no local candidate was independently verified. Live GitHub integration requires an authorized test installation later. |
+| Last verified | 2026-12-19: disposable PostgreSQL rejected an engineering restart with either a different backend or a different image; the original backend reclaimed the run. |
 
 Append one line per completed gate below: `M# · date · test command or run reference · outcome · residual risk`. Keep secrets, private issue content and raw logs out of this file.
 
@@ -96,6 +96,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M4 PockPi #7 dry run · The leased Pi Codex/Docker path received the issue text and pinned PockPi revision `abb39f8c8694458a6015fcba41517f1e0b481593`. An approved repository-scope probe and two reads confirmed both referenced Pi files were absent. The probe was not a performance reproduction. The implementer reported it was blocked and staged no edits; the worker stopped without a candidate or publication. Four requests reported 3,504 input and 382 output tokens. Stage audits now preserve a bounded role note on incomplete runs.
 
 - M4 PockPi #10 dry run · Pi Codex `gpt-6.2-sol` ran the leased workflow on `abb39f8c8694458a6015fcba41517f1e0b481593`. The independent DOM fixture failed on the baseline (missing hint), then passed on sealed tree `830f3328b7b46221aa07fe6bcab9102c45f98621ce4476b528e342c40891ad50`: the hint appeared with empty and populated lists, search kept its no-match message, and a newly discovered session appeared on refresh. Only `web/app.ts` changed, with no discovery or permission changes. Eleven requests reported 8,001 input and 788 output tokens. Disposable PostgreSQL removed. Not a real-browser test; no publication or milestone promotion.
+
+- M4 backend restart and local qualification · `pnpm test:integration` passed all 18 tests. The expired engineering run rejects both a different backend name and a different image; the original identity can reclaim it and stale completion remains fenced. Docker cancellation/removal has separate coverage; cross-backend recovery cleanup was not exercised. On the 32 GiB Intel Mac, cached Llama 3.2 3B (Llama 3.2 Community License) ran through Pi, loopback-only Ollama with cloud disabled, PostgreSQL and Docker. Investigation reproduced the synthetic locale issue; the draft passed the explicit-input recipe but did not preserve the no-argument default. After repeated rejected edits the 240-second trial timed out, with 15 requests and 5,320 input / 1,008 output tokens from completed responses. No candidate or independent pass; disposable services were removed. The separate $0 gate remains open.
 
 ## 2. Architecture and design decisions
 
@@ -510,7 +512,7 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 - [ ] Pin a compatible `@earendil-works/pi-coding-agent` release and implement the Pi SDK adapter described in §2.6 behind the same application contract as the fixture engine. Test resource isolation, tool scope, cancellation, session cleanup and usage reporting before enabling paid calls.
 - [ ] Reuse Pi sessions, built-in tools where isolated, event subscriptions and resource loading. Supply `investigate-issue` and `implement-fix`. With a fake provider, prove that repository and user-global extensions, skills and settings cannot leak into a run, and tools cannot access the worker host. Check redaction and cancellation without a paid call.
-- [ ] Implement scoped model access, budget reservation/reconciliation, investigation evidence, focused tests, patch extraction and cancellation. No external publication credentials.
+- [ ] Complete scoped model access and usage reconciliation, investigation evidence, focused tests, patch extraction and cancellation. Default local and included-subscription runs count requests without a quota; explicit caps remain enforced. No external publication credentials.
 - [x] Run an authorized historical bug against its pre-fix snapshot. Exclude the human patch, future history and hidden acceptance checks from model context.
 
 **Exit:** an opt-in live run produces a reconstructable candidate, an evidence report and measured usage. Independently exercise expected behavior. Demonstrate that a depleted budget prevents another paid invocation. Keep live writes off.
