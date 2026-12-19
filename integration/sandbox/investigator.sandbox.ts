@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { investigatorTools } from "../../src/engines/pi/investigator-tools.js";
+import { implementerEdit } from "../../src/engines/pi/implementer-tools.js";
+import { verifyCandidate } from "../../src/sandbox/candidate.js";
 import { prepareFixtureBackend } from "../../src/sandbox/provider.js";
 
 test("investigation reads the pinned locale fixture and records only bounded observations", async () => {
@@ -37,11 +39,12 @@ test("investigation reads the pinned locale fixture and records only bounded obs
     const commit = git("rev-parse", "HEAD");
     await writeFile(locale, "dirty\n");
     const controller = new AbortController();
+    const backend = await prepareFixtureBackend("docker");
     const {
       tools: [read, reproduce],
       observations,
     } = investigatorTools({
-      runReadOnly: (await prepareFixtureBackend("docker")).runReadOnly,
+      runReadOnly: backend.runReadOnly,
       cwd,
       commit,
       signal: controller.signal,
@@ -97,6 +100,70 @@ test("investigation reads the pinned locale fixture and records only bounded obs
       name: "AbortError",
     });
     assert.equal(observations().length, 4);
+    const implementation = {
+      cwd,
+      commit,
+      sealEdit: backend.sealEdit,
+      allowedPaths: ["src/locale"],
+    };
+    const canceled = implementerEdit({
+      ...implementation,
+      signal: controller.signal,
+    });
+    await assert.rejects(
+      canceled.tool.execute("canceled", {
+        path: "src/locale",
+        before: "en",
+        after: "fr",
+      }),
+      { name: "AbortError" },
+    );
+    const edit = implementerEdit({
+      ...implementation,
+      signal: new AbortController().signal,
+    });
+    await assert.rejects(
+      edit.tool.execute("protected", {
+        path: "src/large",
+        before: "x",
+        after: "y",
+      }),
+      /not approved/,
+    );
+    await assert.rejects(
+      backend.sealEdit({
+        ...implementation,
+        signal: new AbortController().signal,
+        path: "src/locale",
+        before: "dirty",
+        after: "fr",
+      }),
+      /pinned base/,
+    );
+    await edit.tool.execute("valid", {
+      path: "src/locale",
+      before: "en\n",
+      after: "fr\n",
+    });
+    assert.equal(await readFile(locale, "utf8"), "dirty\n");
+    await assert.rejects(
+      edit.tool.execute("duplicate", {
+        path: "src/locale",
+        before: "en",
+        after: "de",
+      }),
+      /quota exhausted/,
+    );
+    const candidate = await edit.seal();
+    await assert.rejects(edit.seal(), /No unsealed fixture edit/);
+    const result = await verifyCandidate(cwd, candidate, [
+      {
+        name: "retains selected locale",
+        command: 'test "$(cat src/locale)" = fr',
+      },
+    ]);
+    assert.equal(result.passed, true);
+    assert.equal(result.tree, candidate.tree);
     assert.equal(await readFile(locale, "utf8"), "dirty\n");
   } finally {
     await rm(cwd, { recursive: true, force: true });

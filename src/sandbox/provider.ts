@@ -1,4 +1,5 @@
 /** Selects an installed sandbox adapter before engineering work can be leased. */
+import { sealFixtureEdit } from "./candidate.js";
 import type { ReadOnlyFixtureRunner } from "./fixture-runner.js";
 import { fixtureImage, runArchive, runReadOnlyDockerFixture } from "./local.js";
 import { archive } from "./snapshot.js";
@@ -7,12 +8,14 @@ import { archive } from "./snapshot.js";
 type FixtureBackend = Readonly<{
   image: string;
   runReadOnly: ReadOnlyFixtureRunner;
+  sealEdit: typeof sealFixtureEdit;
   preflight: () => Promise<boolean>;
 }>;
 
 const docker: FixtureBackend = {
   image: fixtureImage,
   runReadOnly: runReadOnlyDockerFixture,
+  sealEdit: sealFixtureEdit,
   /** Exercises the pinned image and the same read-only mode used by investigators. */
   async preflight() {
     const input = archive(
@@ -40,15 +43,16 @@ export async function prepareFixtureBackend(
   const adapter = installed.get(provider);
   if (!adapter)
     throw new Error("SANDBOX_PROVIDER is not installed or approved");
-  const { image, runReadOnly, preflight } = adapter;
+  const { image, runReadOnly, sealEdit, preflight } = adapter;
   if (
     !image ||
     typeof runReadOnly !== "function" ||
+    typeof sealEdit !== "function" ||
     typeof preflight !== "function"
   ) {
     throw new Error("Sandbox adapter is missing required capabilities");
   }
   if (!(await preflight()))
     throw new Error("Sandbox provider preflight failed");
-  return Object.freeze({ provider, image, runReadOnly });
+  return Object.freeze({ provider, image, runReadOnly, sealEdit });
 }

@@ -7,6 +7,10 @@ test("rejects absent, unsupported, incomplete and failing backends without fallb
   let checks = 0;
   const available = {
     image: "fixture-image",
+    /** Selection must not write to a workspace. */
+    async sealEdit(): Promise<never> {
+      throw new Error("Unexpected edit");
+    },
     /** A successful startup check for the synthetic backend. */
     async preflight() {
       checks++;
@@ -41,6 +45,7 @@ test("rejects absent, unsupported, incomplete and failing backends without fallb
     provider: "fixture",
     image: available.image,
     runReadOnly: available.runReadOnly,
+    sealEdit: available.sealEdit,
   });
   assert.equal(checks, 1);
 });

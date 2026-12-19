@@ -112,6 +112,74 @@ export async function sealCandidate(
   });
 }
 
+/** Seals one exact text replacement in a fresh Docker copy, not the host checkout. */
+export async function sealFixtureEdit({
+  cwd,
+  commit,
+  path,
+  before,
+  after,
+  signal,
+}: {
+  cwd: string;
+  commit: string;
+  path: string;
+  before: string;
+  after: string;
+  signal: AbortSignal;
+}): Promise<SealedCandidate> {
+  signal.throwIfAborted();
+  validatePath(path);
+  validateChangePath(path);
+  const file = (await snapshot(cwd, commit)).get(path);
+  if (
+    !file ||
+    !isUtf8(file.contents) ||
+    file.contents.includes(0) ||
+    file.contents.length > 8192
+  )
+    throw new Error("Expected a bounded text file at the pinned base");
+  const source = file.contents.toString("utf8");
+  const offset = source.indexOf(before);
+  if (
+    !before ||
+    before === after ||
+    offset < 0 ||
+    source.indexOf(before, offset + 1) !== -1
+  )
+    throw new Error(
+      "Expected exactly one matching replacement in the pinned base",
+    );
+  const result = Buffer.from(
+    source.slice(0, offset) + after + source.slice(offset + before.length),
+  );
+  if (result.includes(0) || result.length > 8192)
+    throw new Error("Invalid fixture replacement text");
+  const encoded = result.toString("base64");
+  return sealCandidate(
+    cwd,
+    commit,
+    `printf '%s' '${encoded}' | base64 -d > './${path}'`,
+    { signal },
+  );
+}
+
+/** Rejects changes outside source or inside protected paths. */
+function validateChangePath(path: string) {
+  if (
+    !path.startsWith("src/") ||
+    path
+      .split("/")
+      .some((part) =>
+        /^(?:\.|test(?:s)?$|fixtures$|deploy(?:ment)?$|workflows?$|secrets?$|policy$|verification$)|\.(?:test|spec)\.|(?:^|[-_])test(?:[._-]|$)/i.test(
+          part,
+        ),
+      )
+  ) {
+    throw new Error("Protected fixture path");
+  }
+}
+
 /** Applies the fixture path, text and size policy to the complete change set. */
 function encodeChanges(base: Files, candidate: Files) {
   const changes: Change[] = [];
@@ -127,17 +195,7 @@ function encodeChanges(base: Files, candidate: Files) {
       before.contents.equals(after.contents)
     )
       continue;
-    if (
-      !path.startsWith("src/") ||
-      path
-        .split("/")
-        .some((part) =>
-          /^(?:\.|test(?:s)?$|fixtures$|deploy(?:ment)?$|workflows?$|secrets?$|policy$|verification$)|\.(?:test|spec)\.|(?:^|[-_])test(?:[._-]|$)/i.test(
-            part,
-          ),
-        )
-    )
-      throw new Error("Protected fixture path");
+    validateChangePath(path);
     for (const file of [before, after]) {
       if (file && (!isUtf8(file.contents) || file.contents.includes(0)))
         throw new Error("Binary fixture change");
