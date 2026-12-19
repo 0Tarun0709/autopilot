@@ -425,6 +425,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M5 — Independent review and bounded repair
 
+- [ ] Before adding orchestration, review a pinned revision of [ProPR](https://github.com/integry/propr). Trace issue dispatch, review and repair limits, PR updates, credential isolation and retry recovery in source and tests. Compare against local Pi support, the $0 path and candidate-specific gates. Record file references, license obligations and an adopt/reuse/learn decision. Do not migrate on README claims alone.
+
 - [ ] Supply `review-candidate` and `repair-candidate` through the same trusted loader as M4. Test that advisory-only findings do not trigger repairs, while evidenced blockers do. Reuse the M2 failure scenarios rather than creating another review loop.
 
 - [ ] Add a fresh read-only Pi reviewer session, prove it cannot access implementation history or edit the candidate, validate its structured report, derive blockers in code and run alongside the real verifier. Do not hand the reviewer the proposed rationale as ground truth.
@@ -444,6 +446,9 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 **Exit:** opening an eligible issue without manual dispatch produces one matching draft PR in the authorized test repository. Replaying delivery and recovering from ambiguous writes never duplicates it. A human inspects the diff and evidence. No auto-merge.
 
 ### M7 — v0.2: reliable teammate
+
+- [ ] Add opt-in [GitHub Checks](https://docs.github.com/en/rest/checks/runs) for published commits. Report review and verification against the exact SHA; annotate only current findings. Before publication use the issue comment. Test stale heads, duplicate events and missing check permissions. Reporting failure must not trigger another fix or change a gate result.
+- [ ] Enable only the webhook subscriptions each feature needs. Test issue versus PR command routing, unauthorized senders and bot loops. Treat Actions results as advisory evidence, never a replacement for the independent verifier.
 
 - [ ] Repeat the self-hosted setup without cloud keys. Add the optional Unikraft adapter with offline contract tests for cancellation, quota rejection, unavailable isolation and cleanup after interruption. Verify that none triggers automatic provider switching.
 - [ ] With explicit authorization, run the Unikraft Hobby pilot. Confirm a hard $0 ceiling, image compatibility, outbound denial and whether Network Shield is available and fits the instance and memory quotas. Test sequential execution if concurrency is constrained. Compare cleanup, time and cost per verified fix with the local baseline. Record results before enabling any repository; keep the adapter disabled if required controls cannot be proven.
