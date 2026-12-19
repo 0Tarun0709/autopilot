@@ -21,7 +21,7 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M4 — real investigation and coding, publication disabled (in progress) |
-| Next change | Bind the general Pi roles to sandbox-backed operations on a non-coupon fixture, then wire leased dispatch and persist usage and evidence. Keep publication disabled. |
+| Next change | Select the approved sandbox at engineering-worker startup, then bind scoped implementation tools and exercise both roles on a non-coupon fixture. Keep publication disabled. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow; M3 — real local execution boundary for trusted fixtures. |
 | Blockers | No known blocker for starting M4. Live GitHub integration requires an authorized test installation later. |
 | Last verified | 2026-12-19: the local Pi model investigated the coupon fixture, produced a sealed candidate in a separate session, and passed a clean Docker check. |
@@ -56,6 +56,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M4 implementation slice · 2026-12-19 · `pnpm test` and the opt-in Pi/Docker fixture test · detailed bundled skills define authority, workflow steps, failure behavior and example outputs. A fresh session used validated investigation evidence for the same base to propose a one-line fixture fix (2 model requests, 697 input and 26 output tokens). Trusted code applied and sealed it in Docker; a fresh verifier checked two input pairs against the sealed tree. This is a synthetic fixture only; durable integration, trusted guidance pinning and an authorized historical run remain open.
 
 - M4 role boundary slice · `pnpm lint`, `pnpm test` and the opt-in Pi/Docker fixture test passed · general investigator and implementer guidance is separate from coupon instructions. A fake provider observed the exact supplied tool roster and one copy of pinned guidance without ambient repository or profile resources. The session rejects write tools for investigators and mismatched guidance before inference. The coupon investigation and sealed implementation regression still passed with local Ollama. The general role tools are not yet bound to a real workspace or durable task; the updated M4 gates remain open.
+
+- M4 investigator tools slice · `pnpm lint`, `pnpm test`, `pnpm test:sandbox` and `pnpm format:check` passed. Real Docker tests read the pinned locale fixture rather than its dirty checkout, resolved only approved reproduction IDs, denied writes, redacted designated values, and enforced output, attempt and cancellation limits. The Pi role roster is tested separately with a fake provider. The investigator receives its read-only runner from the caller; an offline double verifies no fallback on backend failure, and the Docker adapter exercises the same contract. Worker startup selection, implementation tools, durable evidence persistence, and the historical run remain open.
 
 ## 2. Architecture and design decisions
 
@@ -121,7 +123,7 @@ entrypoints ───► workflow handlers ───► domain + policy
 | Human control | Draft only. No merge, approval, deployment, automatic ready-for-review or silent fallback to a normal PR. |
 | Local first | Keep the existing Fastify API (Node.js/TypeScript, not Python FastAPI), Octokit, Zod, PostgreSQL and pg-boss. Use pnpm, ESLint, Prettier, Node test runner and Docker Compose. No second API stack or queue. |
 | Free by default | $0 mandatory software and service fees. The full core workflow must run on operator-owned hardware without paid accounts, metered cloud infrastructure or trial credits. See §3. |
-| Hosting deferred | Local development first. A persistent API, worker and durable store are required for unattended use. Where they run, the production isolation provider and model vendor remain open. |
+| Hosting deferred | Local development first. A persistent API, worker and durable store are required for unattended use. Keep Docker for local fixtures and prefer Unikraft Cloud for managed execution. Production hosting and model vendor remain open; sandbox selection is deployment configuration. |
 
 **Not in the first product:** arbitrary public workloads, dashboards, embeddings, autonomous task graphs, distributed editing, long-lived agent memory, microservices, Kubernetes or a custom workflow framework. Revisit only with a concrete failure or measured need. Never make auto-merge a side effect of scaling up.
 
@@ -234,6 +236,12 @@ For each leased task, the worker resolves the role from trusted workflow state, 
 - **Submissions:** compare typed tools such as `submit_investigation` and `submit_review` with validated final JSON on the local model before replacing the current path. Accept at most one valid terminal result per task. Validate meaning and evidence in application code; a tool call never approves a candidate or advances workflow state by itself.
 - **Extensions:** use `session.subscribe()` for tool outcomes, timing and usage first. Only register reviewed, pinned application-owned extension factories for missing behavior, such as a pre-execution `tool_call` veto. Extensions run with worker privileges. Never discover executable resources from the target repository or user profile, install packages at runtime or rely on a hook as the only control. Record enabled tool names and extension versions with the run.
 
+#### Pi package reuse and admission
+
+Start with the pinned SDK’s [extension examples](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/examples/extensions): `tool-override.ts`, `truncated-tool.ts`, `protected-paths.ts` and `structured-output.ts`. Adapt interactive permission prompts to deterministic denials or human approval. Compare Docker extension patterns before rebuilding lifecycle logic. Examples are references, not trusted production defaults.
+
+Before loading a [Pi package](https://docs.pi.dev/latest/packages), pin the exact source and dependencies, review license and code (including install scripts), and test headless startup, cancellation, credential access and failure behavior offline. Reject process-wide exits, ambient configuration discovery and unauthorized network or file access. No runtime installation or automatic updates. Keep resources internal until a second consumer justifies a distributable package.
+
 #### Trusted skills and session roles
 
 Start with four application-owned procedures in `skills/<name>/SKILL.md`. Keep them plain instructions usable by future harnesses, not scripts or a parallel policy language. Use the Pi resource loader with an explicit allowlist and isolated configuration. Mandatory instructions must reach the session even if the model never invokes a skill. Keep optional reference material on demand. Record skill content digests with the effective run configuration.
@@ -306,11 +314,27 @@ The **default spending cap is $0**. Keep the local path functional through every
 - Free tiers are optional, not infrastructure guarantees. Recheck [Unikraft Hobby](https://unikraft.com/pricing), [Modal credits](https://modal.com/pricing) and [Vercel Sandbox limits](https://vercel.com/docs/vercel-sandbox/pricing) before a pilot. Confirm plan eligibility, egress controls, quota enforcement and cleanup. Do not depend on E2B or Daytona trial credits for continuing operation.
 - Before adopting a dependency, check the license for the intended use, including model weights and redistribution terms. Record the no-fee alternative and test it without cloud credentials. If the alternative cannot meet safety requirements, disable the feature rather than weakening isolation.
 
-### Managed sandbox choice and switching providers
+### Configurable sandbox provider (target, not yet wired)
+
+Keep Docker as the default for offline trusted fixtures. Unikraft Cloud is the preferred provider when the operator explicitly opts into managed execution. [Gondolin](https://github.com/earendil-works/gondolin) is an optional self-hosted alternative on Mac or Linux, not a prerequisite. The provider is independent of the Pi harness, model and API host.
+
+| Worker configuration | Intended use | Availability gate |
+|---|---|---|
+| `SANDBOX_PROVIDER=docker` | Default offline fixture profile | Trusted fixtures only. Never a fallback for untrusted repositories. |
+| `SANDBOX_PROVIDER=unikraft` | Default managed profile after explicit opt-in | M7 adapter, repository approval, isolation and spending gates required. |
+| `SANDBOX_PROVIDER=gondolin` | Optional self-hosted profile | Pin SDK and guest image; verify virtualization, network policy and cleanup on the target host. |
+
+Read configuration once at worker startup. Only accept installed, approved adapters. Reject missing configuration for engineering workers, unknown names and failed preflight checks before leasing work. Never accept provider names, credentials or module paths from the repository, issue or model. Pass the selected adapter into the tool and verifier factories; do not switch on provider names inside Pi tools or workflow logic.
+
+**To switch:** drain the worker, change `SANDBOX_PROVIDER`, restart and run the new backend’s smoke check. New tasks use the new configuration. Persist the selected backend and image with each attempt so retries, recovery and cleanup cannot silently migrate existing work. For an intentional migration, start a new attempt with the same pinned inputs and fresh evidence. No automatic failover.
+
+**Self-hosting:** run the worker on the virtualization host, not in a privileged API container. Keep PostgreSQL and model endpoints private. For an initial always-on pilot, expose only the signed Fastify webhook route via HTTPS (an optional Cloudflare Tunnel or reverse proxy). A hosted API can later use a private connection to a separate worker; do not expose the VM control interface publicly.
+
+### Managed sandbox alternatives
 
 **Unikraft Cloud is the first managed provider to integrate, not the default runtime.** Keep Docker for offline development. Hosting the API, worker and database is a separate decision. Start with an authorized, non-sensitive fixture on Hobby; do not send private code to a provider without repository-specific approval.
 
-- When adding the second backend, extract only the operations used by Pi and the verifier: provision a pinned workspace, read/write scoped files, run bounded commands, cancel and destroy. Keep the [Unikraft JavaScript SDK](https://unikraft.com/docs/sdks/js/sandboxes) and credentials in the trusted adapter, outside the guest. Pi, workflow policy and the publisher stay provider-independent.
+- Use the same small sandbox contract across providers: provision a pinned workspace, read/write scoped files, run bounded commands, cancel and destroy. Keep the [Unikraft JavaScript SDK](https://unikraft.com/docs/sdks/js/sandboxes) and credentials in the trusted adapter, outside the guest. Pi, workflow policy and the publisher stay provider-independent.
 - Select an approved backend before starting a task and record its identity, image and isolation settings with the evidence. On quota exhaustion, outage or missing controls, stop and report why. Never silently move code, weaken isolation or incur charges. An operator can retry on another approved backend in a fresh workspace from the same pinned inputs. Rerun affected checks; never reuse partial results.
 - If Unikraft cannot meet isolation, compatibility or quota requirements, evaluate Modal first for managed compute, then Vercel Sandbox if its limits fit. E2B and Daytona are optional experiments only, not recurring free capacity. If code must stay local, use the self-hosted roadmap below. Implement alternatives only when needed and run the same acceptance suite before switching.
 - If repeated setup becomes costly, benchmark Unikraft snapshots and branching against clean provisioning. Snapshot only approved, credential-free base environments, never a live agent session. Reconstruct each sealed candidate independently for review and verification.
@@ -322,7 +346,8 @@ Keep the simplest backend that passes the workload’s safety checks. These are 
 | Stage | What to evaluate | Decision criterion |
 |---|---|---|
 | Development (M3) | Keep Docker Engine for trusted fixtures. Consider rootless Podman if the host cannot use Docker or needs rootless operation. | Run the same fixture, resource-limit and cleanup tests on either runtime. Rootless mode alone does not qualify a backend for untrusted code. |
-| Initial Linux deployment (before untrusted runs) | Evaluate Docker with gVisor (`runsc`). | Confirm the selected runtime is actually active and repository builds and tests work. Refuse to run if isolation is unavailable; never fall back silently to ordinary Docker. |
+| Optional self-hosted execution (only if requested) | Adapt the [Pi Gondolin example](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/examples/extensions/gondolin) using the SDK. | Provision disposable copies, allowlist environment variables, deny outbound access by default and remove every local tool fallback. No writable host checkout or inherited worker secrets. |
+| Alternative Linux deployment (before untrusted runs) | Evaluate Docker with gVisor (`runsc`). | Confirm the selected runtime is actually active and repository builds and tests work. Refuse to run if isolation is unavailable; never fall back silently to ordinary Docker. |
 | Stronger isolation | Compare Firecracker microVMs with Kata Containers when hardware-backed separation is required. | Verify host virtualization support, isolation, startup time, memory overhead and cleanup under failure. |
 | Multi-worker operation (M9) | Evaluate OpenSandbox if provisioning and managing concurrent sandboxes becomes a bottleneck. | Verify compatibility with the chosen runtime. OpenSandbox manages lifecycle; the execution backend still provides isolation. |
 
@@ -436,6 +461,10 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 
 ### M4 — Real investigation and coding, publication disabled
 
+- [ ] Introduce worker-level provider selection and inject the existing Docker adapter instead of importing `runFixture` in role tools. Test invalid configuration, missing capabilities, restart with a changed provider and cleanup on the original backend using an offline test double. Unikraft is the first planned additional adapter (M7). Do not require Gondolin for any milestone. Run identical fixture checks and record isolation, cancellation and resource usage before enabling each new backend.
+- [ ] Prototype Pi’s `structured-output.ts` pattern with `terminate: true`. Test mixed tool batches, duplicate submissions and attempts to edit after submission. Freeze accepted outputs independently of Pi termination. Compare against validated JSON before switching.
+- [ ] Evaluate [`@aantenore/pi-budget`](https://github.com/aantenore/pi-budget) for session accounting only. Verify compatibility with the pinned SDK, in-flight usage and reset behavior. Keep durable reservations and the $0 limit in Autopilot.
+
 - [ ] Wire investigator and implementer profiles into the durable engineering worker per §2.6. Preserve the coupon probe as a fixture; exercise general skills on a different repository shape. Freeze guidance before dispatch and persist usage and tool evidence even on cancellation.
 - [ ] With a fake provider, assert exact role tools, mandatory guidance loaded once, no ambient resources, no host fallback and no writes by investigators. Test quota exhaustion, oversized output, cancellation and stale evidence with extensions disabled. Add a trusted extension only for a demonstrated gap and test its failure behavior.
 
@@ -488,6 +517,8 @@ Proceed in order unless a dependency is explicitly stated otherwise. The offline
 **Exit:** unattended controlled pilot survives service restarts, webhook downtime, competing workspaces, revoked access and provider outages. Commands and feedback cannot spawn duplicate work. Demonstrate recovery and deletion using test data.
 
 ### M8 — Evidence and rollout decision
+
+- [ ] Benchmark [Pi LSP](https://github.com/samfoy/pi-lsp-extension) against plain search for investigation and review. Run language servers and plugins inside the guest only. Start with definitions, references, symbols, hover and diagnostics. Compare correctness, latency, memory and tokens before enabling. Defer alternative context rollover until measured failures justify it.
 
 - [ ] Compare baseline role skills with one guidance change at a time on the same pinned tasks and model. Track hidden-test success, missed regressions, false blockers, invalid submissions, tool calls and cost. Keep optional skills only when measured results justify the added context.
 
