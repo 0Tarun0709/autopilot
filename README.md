@@ -133,8 +133,19 @@ then reconstructs the exact tree from the pinned base for independent review
 and verification. Review gets a read-only source copy; each verification check
 gets a fresh writable copy. Failed checks are compared against the unchanged
 base, and timeout or Docker infrastructure failures never count as a pass.
-The isolated Docker host restart gate is still open in `plan.md`. On a
-throwaway Docker host, start a long-running fixture, record its container ID,
-and restart the host while the fixture is live. After Docker is ready, verify
-that the recorded ID is gone (including stopped containers) and that a fresh
-`pnpm test:sandbox` run passes. Do not run this check on a shared daemon.
+The isolated Docker host restart gate is still open in `plan.md`. Use a
+throwaway Linux host with local Docker Engine, no existing containers, project
+dependencies installed, and the pinned image cached. Save evidence on disk that
+survives reboot:
+
+```sh
+AUTOPILOT_DISPOSABLE_HOST=yes sh scripts/test-sandbox-reboot.sh prepare "$HOME/autopilot-reboot-state"
+# After prepare succeeds, reboot the disposable host immediately.
+# Once Docker is ready, run from the same checkout:
+AUTOPILOT_DISPOSABLE_HOST=yes sh scripts/test-sandbox-reboot.sh verify "$HOME/autopilot-reboot-state"
+```
+
+The script does not reboot the host. It rejects a different daemon, an
+unchanged boot ID, or a reboot too slow to distinguish cleanup from fixture
+timeout. Verification also runs `pnpm test:sandbox`. Use a fresh state path
+for each trial. Never run this on a shared daemon.

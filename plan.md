@@ -21,7 +21,7 @@ Build a standalone service that notices eligible issues, investigates them and o
 | Field | Current value |
 |---|---|
 | Current milestone | M3 — real local execution boundary (in progress) |
-| Next change | Verify orphan cleanup across a Docker host restart on an isolated test host. |
+| Next change | Run `scripts/test-sandbox-reboot.sh` (prepare and verify) across a real reboot on a disposable Linux Docker Engine host. |
 | Completed gates | M0 — local foundation; M1 — signed issue to durable acknowledgment (offline); M2 — complete offline workflow. |
 | Blockers | The available Docker Desktop daemon is shared; the restart gate requires an isolated test host. Live integration requires an authorized test installation later. |
 | Last verified | 2026-12-19: build, lint, formatting, 5 unit tests, 14 PostgreSQL integration tests and 3 offline end-to-end tests passed. |
@@ -42,6 +42,8 @@ Append one line per completed gate below: `M# · date · test command or run ref
 - M3 sandbox slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:sandbox` · five real Docker tests verified pinned snapshot content, lack of host checkout/credential access, resource limits, rejected symlinks, capped output, timeout and cleanup after cancellation or runner death · Docker host restart, patch sealing, and independent verification are unverified.
 
 - M3 sealing and verification slice · 2026-12-19 · `pnpm build && pnpm lint && pnpm format:check && pnpm test && pnpm test:sandbox` · 5 unit tests and 8 Docker suite cases passed; sealed additions and edits reconstructed to the same tree, reviewer writes were denied, verifier writes were disposable, unsupported changes were rejected, and baseline failure, candidate failure, timeout and Docker unavailability were distinguished · isolated Docker host restart remains unverified; M3 is open.
+
+- M3 reboot harness · `sh -n scripts/test-sandbox-reboot.sh` and `pnpm test:sandbox` passed; the reboot script refused to run on macOS as intended. A real reboot on an isolated Linux Docker Engine host is still required; no reboot gate passed.
 
 ## 2. Architecture and design decisions
 
